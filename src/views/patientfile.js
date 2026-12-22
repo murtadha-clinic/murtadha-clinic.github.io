@@ -1,0 +1,121 @@
+import { collection, addDoc, onSnapshot, query, where, serverTimestamp } from 'firebase/firestore';
+import { ic } from '../icons.js';
+import { go } from '../nav.js';
+import { promptDlg } from '../ui.js';
+import { db, auth } from '../firebase.js';
+import { esc, fmtMoney, fmtDate } from '../format.js';
+import { isDoctor, state } from '../session.js';
+import { watchPatients, getPatients, getFinance, setOpeningDebt, keyToDisplay, todayKey } from '../data.js';
+import { watchProcedures, watchPayments, watchVisit, recordConsult } from '../finance.js';
+import { watchLabOrders, STAGES, stageOf } from '../lab.js';
+import { avatar, compressImage, modal, toast } from '../ui.js';
+import { teethSummary } from '../teeth.js';
+import { getMedical, PROTOCOL } from './medical.js';
+import { viewPdf } from '../consent.js';
+import { CONSULT_DEFAULT } from './paysheet.js';
+import { openReceive } from './receive.js';
+import { backBar } from './common.js';
+
+const KIND = { photo: 'صورة', xray: 'أشعة', 'lab-report': 'تحليل' };
+
+export function renderPatientFile(root, id) {
+  if (!isDoctor()) { go(''); return; }
+  const S = { procs: [], pays: [], labs: [], media: [], consents: [], visit: null, fin: null, med: null };
+  const patient = () => getPatients().find((x) => x.id === id);
+
+  const draw = () => {
+    const p = patient();
+    if (!p) { root.innerHTML = backBar('ملف المريض') + '<div class="page muted">جارٍ التحميل…</div>'; root.querySelector('#back').onclick = () => (go('')); return; }
+    const age = p.birthYear ? new Date().getFullYear() - p.birthYear : '';
+    const pending = S.procs.filter((x) => x.status === 'planned');
+    const consult = S.visit?.consultPaid
+      ? `<span class="consult-ok">${ic('check', 15)} الكشفية ${fmtMoney(S.visit.consultAmount)}</span>`
+      : `<button class="consult-bad" id="consult">${ic('alert', 14)} لم يتم تسديد الكشفية</button>`;
+    root.innerHTML = backBar(p.name) + `<div class="page">
+      <div class="card" style="display:flex;gap:14px;align-items:center">${avatar(p, 76)}
+        <div class="t" style="flex:1"><h2 style="margin:0">${esc(p.name)}</h2>
+          <div class="muted">ملف ${p.fileNo} · ${esc(p.gender || '')} ${age ? '· ' + age + ' سنة' : ''} · ${esc(p.area || '')}</div>
+          <div class="muted"><span dir="ltr" style="display:inline-block">${esc(p.whatsapp || '')}</span>${p.phone && p.phone !== p.whatsapp ? ' · <span dir="ltr" style="display:inline-block">' + esc(p.phone) + '</span>' : ''}</div></div>
+        <div style="text-align:center"><div class="muted" style="font-size:12px">${esc(state.settings?.doctorName || 'الطبيب')}</div>${consult}</div></div>
+      ${S.med?.infectious?.length ? `<div class="alertbar">${ic('alert', 20)}<div>تنبيه: يلزم اتخاذ إجراءات خاصة<ul>${PROTOCOL.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>` : ''}
+      ${p.chronicAlert ? `<div class="alertbar amber">${ic('pulse', 20)}<span>أمراض مزمنة: ${esc((p.intake?.conditions || S.med?.conditions || []).join('، ') || 'راجع التاريخ الطبي')}</span></div>` : ''}
+      ${p.owes ? `<div class="alertbar">${ic('wallet', 20)}<span>عليه مبلغ: ${fmtMoney(S.fin?.balance || 0)}</span></div>` : ''}
+      <div class="btnrow"><button class="btn" id="work">${ic('tooth', 22)} شغل الأسنان</button><button class="btn red" id="med">${ic('heart', 22)} التاريخ الطبي</button></div>
+      <div class="card"><h2>الشكوى المبدئية</h2><div>${esc(p.chiefComplaint || '—')}</div></div>
+      <div class="card"><h2>الأعمال المؤجلة (ما لم يُنجز)</h2>
+        ${p.pendingWork ? `<div>${esc(p.pendingWork)}</div>` : ''}
+        ${pending.map((x) => `<div class="row"><div class="t">${esc(x.type)}<small>${esc(teethSummary(x.teeth))}</small></div><span class="badge warn">مخطط</span></div>`).join('')}
+        ${!p.pendingWork && !pending.length ? '<div class="muted">لا يوجد.</div>' : ''}</div>
+      <div class="card"><h2>المختبر</h2>${S.labs.length ? S.labs.map((o) => `
+        <div class="row" style="align-items:flex-start"><div class="t"><b>${esc(o.workType)}</b> ${o.labName ? '· ' + esc(o.labName) : ''}
+          <small>${STAGES.map(([k, t]) => `<span class="dot ${o.stages?.[k] ? 'on' : ''}"></span>${t}${o.stages?.[k] ? ': ' + keyToDisplay(o.stages[k]) : ''}`).join('<br>')}</small></div>
+          <span class="badge ${stageOf(o) === 3 ? 'ok' : 'warn'}">${['لم تُرسل', 'عند المختبر', 'جاهز', 'مُلبَّس'][stageOf(o)]}</span></div>`).join('')
+        : '<div class="muted">لا يوجد عمل مخبري.</div>'}</div>
+      <div class="card"><h2>الدفعات</h2>${S.pays.length ? S.pays.slice(0, 8).map((x) => `<div class="row"><div class="t">${keyToDisplay(x.date)}
+          <small>${x.kind === 'consult' ? 'كشفية' : 'عمل'} · ${x.method === 'cash' ? 'نقدي' : 'إلكتروني ' + esc(x.receiptNo)}</small></div><b>${fmtMoney(x.amount)}</b></div>`).join('')
+        : '<div class="muted">لا توجد دفعات.</div>'}
+        <div class="row"><button class="btn green" id="recv">${ic('cash', 19)} تسديد</button></div>
+        <div class="row"><div class="t">الدين الحالي</div><b>${fmtMoney(S.fin?.balance || 0)}</b><button class="btn ghost" id="debt">تعديل</button></div></div>
+      <div class="card"><h2>الإقرارات الموقّعة</h2>${S.consents.length ? S.consents.map((c) => `<div class="row"><div class="t">${fmtDate(c.signedAtISO)}
+        <small>${esc(teethSummary(c.teeth))}</small></div><button class="btn ghost" data-pdf="${c.id}">عرض</button><button class="btn ghost" data-print="${c.id}">طباعة</button></div>`).join('')
+        : '<div class="muted">لا يوجد.</div>'}</div>
+      <div class="card"><h2>الصور والأشعة والتحاليل</h2>
+        <div style="display:flex;gap:8px;margin-bottom:10px">${Object.entries(KIND).map(([k, t]) =>
+          `<label class="upl">${ic('camera', 18)} ${t}<input type="file" accept="image/*" ${k === 'photo' ? 'capture' : ''} hidden data-kind="${k}"></label>`).join('')}</div>
+        <div class="thumbs">${S.media.map((m) => `<img src="${m.url}" data-media="${m.id}" alt="${KIND[m.kind]}">`).join('')}</div>
+        ${S.media.length ? '' : '<div class="muted">لا يوجد.</div>'}</div></div>`;
+
+    root.querySelector('#back').onclick = () => (go('patients'));
+    root.querySelector('#work').onclick = () => (go('work/' + id));
+    root.querySelector('#med').onclick = () => (go('medical/' + id));
+    root.querySelector('#recv').onclick = () => openReceive({ patient: p, onDone: async () => { S.fin = await getFinance(id); draw(); } });
+    root.querySelector('#debt').onclick = async () => {
+      const v = await promptDlg('مبلغ الدين الحالي بالدينار (0 لإلغاء الدين):', String(S.fin?.balance || 0));
+      if (v === null) return;
+      await setOpeningDebt(id, v); S.fin = await getFinance(id); toast('تم التحديث'); draw();
+    };
+    root.querySelector('#consult')?.addEventListener('click', () => modal(`<h2>تسجيل الكشفية</h2>
+      <button class="btn block" data-v="${CONSULT_DEFAULT}">${fmtMoney(CONSULT_DEFAULT)}</button>
+      <div style="display:flex;gap:8px;margin-top:8px"><input id="o" type="number" class="search" placeholder="مبلغ آخر" style="margin:0"><button class="btn" id="og">أخرى</button></div>
+      <p class="muted">إذا لم تُسدَّد تبقى علامة التنبيه الحمراء، ولا تمنع العمل.</p>`, (el, close) => {
+      const go = async (v) => { if (v > 0) { await recordConsult(id, v); close(); toast('سُجّلت الكشفية'); } };
+      el.querySelector('[data-v]').onclick = () => go(CONSULT_DEFAULT);
+      el.querySelector('#og').onclick = () => go(Number(el.querySelector('#o').value));
+    }));
+    root.querySelectorAll('[data-pdf],[data-print]').forEach((b) => (b.onclick = () => {
+      const c = S.consents.find((x) => x.id === (b.dataset.pdf || b.dataset.print));
+      viewPdf(c, !!b.dataset.print);
+    }));
+    root.querySelectorAll('input[data-kind]').forEach((i) => (i.onchange = async () => {
+      const file = i.files[0]; if (!file) return;
+      const url = await compressImage(file, 1280, 0.6);
+      await addDoc(collection(db, 'media'), { patientId: id, kind: i.dataset.kind, url, teeth: [], createdAt: serverTimestamp(), createdBy: auth.currentUser.uid });
+      toast('تم الحفظ');
+    }));
+    root.querySelectorAll('[data-media]').forEach((im) => (im.onclick = () => {
+      const m = S.media.find((x) => x.id === im.dataset.media);
+      modal(`<img src="${m.url}" style="width:100%;border-radius:12px"><p class="muted">${KIND[m.kind]}</p>`);
+    }));
+  };
+
+  const subs = [
+    watchPatients(draw),
+    watchProcedures(id, (l) => { S.procs = l.filter((x) => !x.deleted); draw(); }),
+    watchPayments(id, (l) => { S.pays = l; draw(); }),
+    watchLabOrders((l) => { S.labs = l; draw(); }, id),
+    watchVisit(id, (v) => { S.visit = v; draw(); }),
+    onSnapshot(query(collection(db, 'media'), where('patientId', '==', id)), (s) => {
+      S.media = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds ?? 9e9) - (a.createdAt?.seconds ?? 9e9)); draw();
+    }, () => {}),
+    onSnapshot(query(collection(db, 'consents'), where('patientId', '==', id)), (s) => {
+      S.consents = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.signedAtISO || '').localeCompare(a.signedAtISO || '')); draw();
+    }, () => {}),
+  ];
+  // الرصيد والتاريخ الطبي: قراءة عند الفتح (وتتحدث عند تعديلها من الملف)
+  Promise.all([getFinance(id), getMedical(id)]).then(([f, m]) => { S.fin = f; S.med = m; draw(); });
+  // تحديث الرصيد عند تغيّر علامة الدين
+  let lastOwes;
+  subs.push(watchPatients(async () => { const p = patient(); if (p && p.owes !== lastOwes) { lastOwes = p.owes; S.fin = await getFinance(id); draw(); } }));
+  draw();
+  return () => subs.forEach((u) => u());
+}

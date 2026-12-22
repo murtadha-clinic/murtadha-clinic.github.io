@@ -1,0 +1,116 @@
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { db, auth } from './firebase.js';
+import { state, audit } from './session.js';
+import { esc, fmtDate, fmtTime } from './format.js';
+import { teethSummary } from './teeth.js';
+import { modal, toast } from './ui.js';
+import { DEMO } from './env.js';
+
+export const DEFAULT_CONSENT = 'أتعهد بتحمل كافة المسؤولية وأوافق على إجراء ما تم الاتفاق عليه مع الطبيب.';
+
+function wrap(ctx, text, maxW) {
+  const lines = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    for (const w of para.split(' ')) {
+      const t = line ? line + ' ' + w : w;
+      if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// يرسم الإقرار على canvas (المتصفح يتولى تشكيل العربية) ثم يُحوَّل إلى PDF
+function renderConsentCanvas({ patient, procedures, body, signature, when, logo }) {
+  const W = 1000, H = 1414, M = 60;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#111'; ctx.direction = 'rtl'; ctx.textAlign = 'right';
+  const font = (px, b) => (ctx.font = `${b ? 'bold ' : ''}${px}px Tahoma, "Segoe UI", Arial, sans-serif`);
+  let y = 90;
+  font(38, true); ctx.fillText(state.settings?.clinicName || 'عيادة الأسنان', W - M, y); y += 46;
+  font(24); ctx.fillStyle = '#555'; ctx.fillText('إقرار وموافقة المريض', W - M, y); y += 20;
+  if (logo) { const k = Math.min(120 / logo.width, 120 / logo.height); ctx.drawImage(logo, M, 52, logo.width * k, logo.height * k); }
+  ctx.strokeStyle = '#ccc'; ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(W - M, y); ctx.stroke(); y += 44;
+  ctx.fillStyle = '#111'; font(26);
+  for (const l of [`المريض: ${patient.name}   (ملف رقم ${patient.fileNo})`, `التاريخ: ${fmtDate(when)}   الساعة: ${fmtTime(when)}`]) { ctx.fillText(l, W - M, y); y += 44; }
+  y += 10; font(26, true); ctx.fillText('الإجراءات المتفق عليها:', W - M, y); y += 42; font(25);
+  for (const p of procedures) for (const l of wrap(ctx, `• ${p.type} — ${teethSummary(p.teeth) || 'بدون تحديد سن'}`, W - 2 * M)) { ctx.fillText(l, W - M, y); y += 38; }
+  y += 24; font(26);
+  for (const l of wrap(ctx, body, W - 2 * M)) { ctx.fillText(l, W - M, y); y += 42; }
+  y = Math.max(y + 40, 1000);
+  font(24, true); ctx.fillText('توقيع المريض:', W - M, y);
+  if (signature) ctx.drawImage(signature, W - M - 520, y + 15, 480, 200);
+  ctx.strokeStyle = '#999'; ctx.strokeRect(W - M - 520, y + 15, 480, 200);
+  font(18); ctx.fillStyle = '#888'; ctx.textAlign = 'center';
+  ctx.fillText('مستند مقفل — لا يمكن تعديله بعد التوقيع', W / 2, H - 40);
+  return c;
+}
+
+async function toPdf(canvas) {
+  const { jsPDF } = await import('jspdf');
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+  pdf.addImage(canvas.toDataURL('image/jpeg', 0.75), 'JPEG', 0, 0, 210, 297);
+  return pdf;
+}
+
+// واجهة الإقرار: نص جاهز + نص مخصص + توقيع على الشاشة
+export function openConsent({ patient, procedures, onSigned }) {
+  const template = state.settings?.consentTemplate || DEFAULT_CONSENT;
+  modal(`
+    <h2>إقرار المريض</h2>
+    <div class="card"><b>${esc(patient.name)}</b>
+      ${procedures.map((p) => `<div class="muted">• ${esc(p.type)} — ${esc(teethSummary(p.teeth))}</div>`).join('')}</div>
+    <div class="card">${esc(template)}</div>
+    <label class="f">نص إضافي يكتبه الطبيب (اختياري)
+      <textarea id="custom" rows="3" style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line)"
+        placeholder="مثال: تم تبليغك أن هذا السن إذا لم يُغلَّف احتمال أن ينكسر والمسؤولية على المريض"></textarea></label>
+    <div class="muted">توقيع المريض:</div>
+    <canvas id="sig" width="480" height="200" class="sig"></canvas>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn ghost" id="clr">مسح التوقيع</button>
+      <button class="btn" id="ok" style="flex:1">توقيع وحفظ PDF مقفل</button></div>
+    <div class="error" id="err"></div>`, (el, close) => {
+    const cv = el.querySelector('#sig'); const g = cv.getContext('2d');
+    g.lineWidth = 3; g.lineCap = 'round'; g.strokeStyle = '#000';
+    let drawing = false, signed = false;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+    cv.onpointerdown = (e) => { drawing = true; cv.setPointerCapture(e.pointerId); g.beginPath(); g.moveTo(...pos(e)); };
+    cv.onpointermove = (e) => { if (!drawing) return; g.lineTo(...pos(e)); g.stroke(); signed = true; };
+    cv.onpointerup = () => (drawing = false);
+    el.querySelector('#clr').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); signed = false; };
+    el.querySelector('#ok').onclick = async () => {
+      if (!signed) return (el.querySelector('#err').textContent = 'يرجى توقيع المريض أولاً.');
+      const btn = el.querySelector('#ok'); btn.disabled = true;
+      try {
+        const custom = el.querySelector('#custom').value.trim();
+        const body = template + (custom ? '\n' + custom : '');
+        const when = new Date();
+        const logo = state.settings?.clinicLogo ? await new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = state.settings.clinicLogo; }) : null;
+        const canvas = renderConsentCanvas({ patient, procedures, body, signature: cv, when, logo });
+        const pdf = await toPdf(canvas);
+        const pdfData = pdf.output('datauristring');
+        const sm = document.createElement('canvas'); sm.width = 420; sm.height = 594; sm.getContext('2d').drawImage(canvas, 0, 0, 420, 594);
+        const preview = sm.toDataURL('image/jpeg', 0.6);
+        const ref = await addDoc(collection(db, 'consents'), {
+          patientId: patient.id, procedureIds: procedures.map((p) => p.id), text: body,
+          teeth: procedures.flatMap((p) => p.teeth || []), pdf: pdfData, preview, locked: true,
+          signedAt: serverTimestamp(), signedAtISO: when.toISOString(), createdBy: auth.currentUser.uid,
+        });
+        await audit('sign', 'consents', ref.id);
+        toast('تم حفظ الإقرار (PDF مقفل)'); close(); onSigned?.(ref.id);
+      } catch (e) { el.querySelector('#err').textContent = 'تعذر الحفظ: ' + (e.message || e.code); btn.disabled = false; }
+    };
+  });
+}
+
+export function viewPdf(consent, print = false) {
+  // داخل النسخة التجريبية لا يعمل فتح PDF، فتُعرض صورة معاينة
+  if (DEMO) { modal(`<img src="${consent.preview}" style="width:100%;border-radius:8px;background:#fff"><p class="muted">معاينة الإقرار الموقّع (بالنسخة الحقيقية يُحفظ PDF مقفل قابل للطباعة)</p>`); return; }
+  fetch(consent.pdf).then((r) => r.blob()).then((b) => {
+    const w = window.open(URL.createObjectURL(b), '_blank');
+    if (print && w) w.addEventListener('load', () => w.print());
+  });
+}

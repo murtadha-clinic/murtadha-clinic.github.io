@@ -1,0 +1,103 @@
+// يشغّل وحدات التطبيق الحقيقية ضد محاكي Firebase (يحتاج Java 25+):
+// npx firebase-tools emulators:exec --project demo-clinic --only auth,firestore "node test/rules.test.mjs"
+import { createServer } from 'vite';
+import { connectAuthEmulator, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
+import { connectFirestoreEmulator, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where } from 'firebase/firestore';
+
+for (const k of ['API_KEY', 'AUTH_DOMAIN', 'APP_ID']) process.env['VITE_FIREBASE_' + k] = 'x';
+process.env.VITE_FIREBASE_PROJECT_ID = 'demo-clinic';
+const vite = await createServer({ configFile: false, server: { middlewareMode: true, ws: false }, appType: 'custom', logLevel: 'error' });
+const load = (f) => vite.ssrLoadModule('/src/' + f);
+const { auth, db } = await load('firebase.js');
+connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+connectFirestoreEmulator(db, '127.0.0.1', 8085);
+const S = await load('session.js'), D = await load('data.js'), F = await load('finance.js'), A = await load('accounts.js'), B = await load('backup.js'), L = await load('lab.js');
+
+let bad = 0;
+const report = (ok, name, x = '') => { if (!ok) bad++; console.log(ok ? 'PASS' : 'FAIL', name, x); };
+const ok = async (name, fn) => { try { const v = await fn(); report(true, name); return v; } catch (e) { report(false, name, e.code || e.message); } };
+const no = async (name, fn) => { try { await fn(); report(false, name, '(سُمح به!)'); } catch (e) { report(e.code === 'permission-denied', name, e.code === 'permission-denied' ? '' : e.message); } };
+const eq = (name, a, b) => report(a === b, name, a === b ? '' : `${a} != ${b}`);
+const P = 'secret123', as = (who) => signInWithEmailAndPassword(auth, who + '@t.co', P);
+const ref = (p) => doc(db, ...p.split('/'));
+const perm = async (k, v) => { await as('doc'); await updateDoc(ref('settings/app'), { ['permissions.' + k]: v }); await as('rec'); };
+const uid = () => auth.currentUser.uid;
+
+// التهيئة والحسابات
+await ok('تهيئة العيادة', () => S.firstSetup({ email: 'doc@t.co', password: P, doctorName: 'د', clinicName: 'ع' }));
+const docUid = uid();
+await createUserWithEmailAndPassword(auth, 'thief@t.co', P);
+await no('غريب: تهيئة ثانية', () => S.completeSetupForCurrentUser({ doctorName: 'x', clinicName: 'x' }));
+await no('غريب: يسجل نفسه طبيباً', () => setDoc(ref('users/' + uid()), { role: 'doctor', active: true }));
+await no('غريب: يسجل نفسه استقبالاً', () => setDoc(ref('users/' + uid()), { role: 'reception', active: true }));
+await no('غريب: يقرأ المرضى', () => getDocs(collection(db, 'patients')));
+await createUserWithEmailAndPassword(auth, 'rec@t.co', P);
+const recUid = uid();
+await as('doc');
+await ok('الطبيب ينشئ ملف الاستقبال', () => setDoc(ref('users/' + recUid), { role: 'reception', name: 'س', active: true }));
+
+// عمل الاستقبال اليومي
+await as('rec');
+const p = await ok('استقبال: مريض جديد مع أمراض معدية', () => D.createPatient({ name: 'علي', area: 'x', chronicAlert: true }, { conditions: [], infectious: ['HIV'] }));
+await ok('استقبال: إضافة للدور', () => D.addToQueue(p));
+await ok('استقبال: موعد', () => D.createAppointment({ patientId: p.id, patientName: 'علي', date: D.todayKey(), time: '10:00' }));
+await no('استقبال: قراءة التاريخ الطبي', () => getDoc(ref(`patients/${p.id}/private/medical`)));
+await no('استقبال: الكتابة فوق التاريخ الطبي', () => setDoc(ref(`patients/${p.id}/private/medical`), { infectious: [] }));
+await no('استقبال: قراءة الدين (مطفأ)', () => getDoc(ref(`patients/${p.id}/finance/balance`)));
+await no('استقبال: يسجل دفعة (مطفأ)', () => F.receivePayment({ patientId: p.id, total: 1000 }));
+await no('استقبال: يمسح علامة الدين', () => updateDoc(ref('patients/' + p.id), { owes: true }));
+for (const c of ['payments', 'procedures', 'expenses', 'labOrders', 'media', 'consents', 'auditLog', 'users', 'visits']) await no('استقبال: قراءة ' + c, () => getDocs(collection(db, c)));
+await no('استقبال: تغيير الصلاحيات', () => updateDoc(ref('settings/app'), { 'permissions.recordPayments': true }));
+await no('استقبال: يرقّي نفسه', () => updateDoc(ref('users/' + recUid), { role: 'doctor' }));
+await no('استقبال: حذف مريض', () => deleteDoc(ref('patients/' + p.id)));
+
+// عمل الطبيب والحساب
+await as('doc');
+const pr = await ok('طبيب: إضافة عمل', () => F.addProcedure({ patientId: p.id, teeth: [], type: 'حشوة', agreedCost: 30000 }));
+await ok('طبيب: مباشرة العمل', () => F.startProcedure(pr));
+eq('الدين 30000', await F.getPatientDebt(p.id), 30000);
+await ok('طبيب: دفعة 10000', () => F.recordPayment({ patientId: p.id, procedureId: pr, amount: 10000 }));
+await ok('طبيب: كشفية غير مسددة', () => F.chargeUnpaidConsult(p.id));
+eq('الدين 25000', await F.getPatientDebt(p.id), 25000);
+await ok('طبيب: حذف واسترجاع عمل', async () => { await F.deleteProcedure(pr); await F.restoreProcedure(pr); });
+eq('الدين بعد الاسترجاع', await F.getPatientDebt(p.id), 25000);
+await ok('طبيب: عمل مختبر', () => L.createLabOrder({ patientId: p.id, patientName: 'علي', workType: 'تاج', cost: 5 }));
+await ok('طبيب: مصروف ثابت', () => A.runRecurring([{ id: 'a', category: 'rent', amount: 9, dayOfMonth: 1, startYm: D.todayKey().slice(0, 7) }]));
+await ok('طبيب: تقارير', async () => { const t = D.todayKey(); await Promise.all([A.getPaymentsRange(t, t), A.getExpensesRange(t, t), A.getLabRange(t, t), A.getProceduresRange(t, t), A.getQueueRange(t, t)]); });
+const pay = (await getDocs(collection(db, 'payments'))).docs[0];
+await no('طبيب: تعديل دفعة', () => updateDoc(pay.ref, { amount: 1 }));
+await no('طبيب: حذف دفعة', () => deleteDoc(pay.ref));
+
+// مراجع مدين
+await as('rec');
+await no('استقبال: إدخال مدين بدون موافقة', () => D.addToQueue({ ...p, owes: true }));
+const qid = await ok('استقبال: طلب موافقة', () => D.addToQueue(p, 'walkin', { requestApproval: true }));
+await no('استقبال: يوافق بنفسه', () => D.setQueueStatus(qid, 'waiting'));
+await as('doc'); await ok('طبيب: موافقة', () => D.decideQueue(qid, true));
+
+// تسجيل الدفعات من الاستقبال
+await perm('recordPayments', true);
+await ok('استقبال: تسديد مقسّم (مفعّل)', () => F.receivePayment({ patientId: p.id, total: 25000, consult: 5000 }));
+await no('استقبال: دفعة باسم الطبيب', () => addDoc(collection(db, 'payments'), { patientId: p.id, amount: 5, recordedBy: docUid }));
+await as('doc');
+eq('الدين صفر', await F.getPatientDebt(p.id), 0);
+eq('علامة المدين مطفأة', (await getDoc(ref('patients/' + p.id))).data().owes, false);
+
+// الصلاحيات المطفأة وإغلاق الحساب
+await perm('newPatients', false);
+await no('استقبال: مريض جديد (مطفأ)', () => D.createPatient({ name: 'x' }));
+await perm('createAppointment', false);
+await no('استقبال: موعد (مطفأ)', () => D.createAppointment({ patientId: p.id, date: D.todayKey() }));
+await as('doc');
+const dump = await ok('طبيب: نسخة احتياطية', () => B.exportAll());
+const r = await ok('طبيب: استرجاع', () => B.importAll(dump));
+console.log('restore', r);
+await ok('طبيب: إغلاق حساب الاستقبال', () => S.setReceptionActive(false));
+await as('rec');
+await no('استقبال مغلق: قراءة المرضى', () => getDocs(collection(db, 'patients')));
+await no('استقبال مغلق: يعيد تفعيل نفسه', () => updateDoc(ref('users/' + recUid), { active: true }));
+await signOut(auth);
+await no('بدون دخول: قراءة المرضى', () => getDocs(collection(db, 'patients')));
+
+console.log(bad ? `\n${bad} فشل` : '\nكل الفحوص نجحت');
+process.exit(bad ? 1 : 0);

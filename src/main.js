@@ -1,0 +1,89 @@
+import './style.css';
+import { configured } from './firebase.js';
+import { state, subscribe, startSession, can, isDoctor } from './session.js';
+import { resetData } from './data.js';
+import { currentPath, startNav } from './nav.js';
+import { mountShell } from './shell.js';
+import { renderLogin, renderSetup, renderClosed, renderNoConfig, renderLoading } from './views/auth.js';
+import { renderHome } from './views/home.js';
+import { renderControl } from './views/control.js';
+import { renderPlaceholder } from './views/placeholder.js';
+import { renderNewPatient } from './views/newpatient.js';
+import { renderQueue } from './views/queue.js';
+import { renderAppointments } from './views/appointments.js';
+import { renderInquiry } from './views/inquiry.js';
+import { renderMessages } from './views/messages.js';
+import { renderPatients } from './views/patients.js';
+import { renderPatientFile } from './views/patientfile.js';
+import { renderWork } from './views/work.js';
+import { renderMedical } from './views/medical.js';
+import { renderLab } from './views/labview.js';
+import { renderAccounts } from './views/accounts.js';
+import { renderReports } from './views/reports.js';
+import { runRecurring } from './accounts.js';
+
+const root = document.getElementById('app');
+let cleanup = null;
+
+// المسارات: كل مسار يرجع (اختيارياً) دالة تنظيف للاشتراكات
+const ROUTES = {
+  '': renderHome,
+  control: renderControl,
+  'new-patient': renderNewPatient,
+  queue: renderQueue,
+  appointments: renderAppointments,
+  inquiry: renderInquiry,
+  messages: renderMessages,
+  patients: renderPatients,
+  lab: renderLab,
+  accounts: renderAccounts,
+  reports: renderReports,
+};
+
+function route(view) {
+  const [name, arg] = currentPath().split('/');
+  if (name === 'patient' && arg) return renderPatientFile(view, arg);
+  if (name === 'work' && arg) return renderWork(view, arg);
+  if (name === 'medical' && arg) return renderMedical(view, arg);
+  const fn = ROUTES[name || ''];
+  return fn ? fn(view) : renderPlaceholder(view, name);
+}
+
+let ranRecurring = false;
+let lastSig = '';
+// شاشات فيها إدخال جارٍ: لا تُعاد رسمها عند تغيّر الإعدادات فقط
+const STICKY = new Set(['work']);
+function render() {
+  if (configured && state.status === 'ready' && cleanup) {
+    const path = currentPath();
+    if (STICKY.has(path.split('/')[0]) && path + '|' + state.profile?.role === lastSig) { mountShell(root); return; }
+  }
+  cleanup?.(); cleanup = null;
+  if (!configured) return renderNoConfig(root);
+  if (state.status !== 'ready') { resetData(); lastSig = ''; }
+  switch (state.status) {
+    case 'loading': return renderLoading(root);
+    case 'signedOut': return renderLogin(root);
+    case 'needsSetup': return renderSetup(root);
+    case 'closed': return renderClosed(root);
+    case 'ready': {
+      const path = currentPath();
+      const sig = path + '|' + state.profile?.role;
+      lastSig = sig;
+      if (!ranRecurring && isDoctor() && state.settings?.recurringExpenses?.length) {
+        ranRecurring = true;
+        runRecurring(state.settings.recurringExpenses).catch(() => {});
+      }
+      const r = route(mountShell(root));
+      cleanup = typeof r === 'function' ? r : null;
+      return;
+    }
+  }
+}
+
+if (configured) {
+  subscribe(render);
+  startSession();
+}
+startNav(render);
+render();

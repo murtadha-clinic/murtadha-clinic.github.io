@@ -1,0 +1,180 @@
+import { esc } from '../format.js';
+import { go } from '../nav.js';
+import { backBar } from './common.js';
+import { ic } from '../icons.js';
+import { DEMO } from '../env.js';
+import { confirmDlg, toast, compressLogo, logoMark } from '../ui.js';
+import { state, isDoctor, setPermission, listReceptionUsers, createReceptionUser, setReceptionActive } from '../session.js';
+import { errText } from './auth.js';
+import { waSettings } from './messages.js';
+import { db } from '../firebase.js';
+import { doc, updateDoc } from 'firebase/firestore';
+import { CATEGORIES } from '../accounts.js';
+import { exportAll, downloadJson, importAll, getAuditLog } from '../backup.js';
+import { fmtDate, fmtTime } from '../format.js';
+import { DEFAULT_CONSENT } from '../consent.js';
+
+const PERMS = [
+  ['createAppointment', 'إنشاء موعد جديد', 'عند الإطفاء: «اكتملت حجوزات اليوم، أعطه موعداً آخر»'],
+  ['inquiry', 'الاستعلام', 'إظهار/إخفاء صفحة الاستعلام عن الاستقبال'],
+  ['newPatients', 'استقبال مرضى جدد', 'تشغيل/إيقاف تسجيل المرضى الجدد'],
+  ['showDebtAmount', 'إظهار مبلغ الدين', 'مطفأ: يظهر «عليه مبلغ» فقط بدون الرقم'],
+  ['recordPayments', 'تسجيل الدفعات', 'يسمح للاستقبال بتسديد المراجع وتقسيمه كشفية + شغل'],
+];
+
+export function renderControl(root) {
+  if (!isDoctor()) { go(''); return; }
+  const p = state.settings?.permissions || {};
+  const wa = waSettings();
+  root.innerHTML = `
+    ${backBar('لوحة التحكم')}
+    <div class="page">
+      <div class="card"><h2>${ic('shield', 20)}هوية العيادة</h2>
+        <div class="idrow"><div id="logoprev">${logoMark(72, state.settings)}</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <label class="btn ghost" style="cursor:pointer">${ic('image', 18)} ${state.settings?.clinicLogo ? 'تغيير الشعار' : 'إضافة شعار'}<input type="file" accept="image/*" id="logo-in" hidden></label>
+            ${state.settings?.clinicLogo ? '<button class="btn ghost" id="logo-rm" style="color:var(--bad)">إزالة الشعار</button>' : ''}</div></div>
+        <label class="f">اسم العيادة<input id="id-clinic" value="${esc(state.settings?.clinicName || '')}"></label>
+        <label class="f">اسم الطبيب (يظهر بالتحية ورسائل واتساب)<input id="id-doctor" value="${esc(state.settings?.doctorName || '')}"></label>
+        <button class="btn" id="id-save">حفظ</button></div>
+      <div class="card"><h2>صلاحيات الاستقبال</h2>
+        ${PERMS.map(([k, t, s]) => `
+          <div class="row"><div class="t">${esc(t)}<small>${esc(s)}</small></div>
+            <label class="switch"><input type="checkbox" data-k="${k}" ${p[k] ? 'checked' : ''}><span></span></label></div>`).join('')}
+      </div>
+      <div class="card"><h2>واتساب (التذكيرات)</h2>
+        <div class="row"><div class="t">تفعيل التذكيرات<small>اختياري</small></div>
+          <label class="switch"><input type="checkbox" id="wa-on" ${wa.enabled ? 'checked' : ''}><span></span></label></div>
+        <label class="f">التنبيه قبل كم يوم<input id="wa-days" type="number" min="0" max="7" value="${wa.daysBefore}"></label>
+        <label class="f">نص الرسالة ({doctor} {date} {time})<textarea id="wa-tpl" rows="3" style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line)">${esc(wa.template)}</textarea></label>
+        <button class="btn" id="wa-save">حفظ</button></div>
+      <div class="card"><h2>مصاريف ثابتة (تلقائية)</h2>
+        <div class="muted">تُضاف كل شهر تلقائياً بيوم تحدده. الأشهر الفائتة تُعوَّض عند فتح التطبيق، ولا تتكرر.</div>
+        <div id="rec"></div>
+        <div class="grid2" style="margin-top:10px"><label class="f">النوع<select id="rc-c">${Object.entries(CATEGORIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+          <label class="f">المبلغ<input id="rc-a" type="number" min="1" inputmode="numeric"></label>
+          <label class="f">يوم الشهر<input id="rc-d" type="number" min="1" max="28" value="1"></label>
+          <label class="f">وصف (اختياري)<input id="rc-l"></label></div>
+        <button class="btn" id="rc-add">إضافة مصروف ثابت</button></div>
+      <div class="card"><h2>الكشفية</h2><label class="f">مبلغ الكشفية الافتراضي (د.ع)<input id="cf" type="number" min="0" value="${state.settings?.consultFee || 5000}"></label><div class="muted">إذا لم تُسدَّد بالزيارة تظهر علامة حمراء وتنزل بالدين.</div></div>
+      <div class="card"><h2>نص إقرار المريض</h2>
+        <textarea id="cons" rows="3" style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line)">${esc(state.settings?.consentTemplate || DEFAULT_CONSENT)}</textarea>
+        <button class="btn" id="cons-save" style="margin-top:8px">حفظ</button></div>
+      <div class="card"><h2>النسخ الاحتياطي</h2>
+        <div class="muted">آخر نسخة: ${state.settings?.lastBackupAt ? fmtDate(state.settings.lastBackupAt) : 'لا يوجد'}</div>
+        <label class="f">تذكير كل كم يوم<input id="bk-days" type="number" min="1" max="90" value="${state.settings?.backupEveryDays || 7}"></label>
+        <div class="btnrow"><button class="btn" id="bk-export">تنزيل نسخة</button><label class="btn ghost" style="text-align:center">استرجاع من ملف<input type="file" accept=".json" id="bk-import" hidden></label></div>
+        <div class="muted" id="bk-msg"></div></div>
+      <div class="card"><h2>سجل العمليات</h2><button class="btn ghost" id="al-load">عرض آخر العمليات</button><div id="al"></div></div>
+      <div class="card"><h2>حساب الاستقبال</h2>
+        <div id="users" class="muted">جارٍ التحميل…</div>
+        <div class="row"><div class="t">إغلاق الحساب وتسجيل الخروج<small>يخرج الاستقبال فوراً ولا يدخل حتى تعيد التفعيل</small></div>
+          <button class="btn red" id="close">إغلاق</button>
+          <button class="btn green" id="open">تفعيل</button></div>
+        <details style="margin-top:12px"><summary>إضافة حساب استقبال</summary>
+          <form id="nu" style="margin-top:12px">
+            <label class="f">الاسم<input name="name" required></label>
+            <label class="f">الإيميل<input name="email" type="email" dir="ltr" required></label>
+            <label class="f">كلمة المرور<input name="password" type="password" dir="ltr" minlength="6" required></label>
+            <div class="error" id="err"></div>
+            <button class="btn">إنشاء الحساب</button>
+          </form></details>
+      </div>
+    </div>`;
+  root.querySelector('#back').onclick = () => (go(''));
+
+  root.querySelectorAll('input[data-k]').forEach((i) => {
+    i.onchange = async () => {
+      i.disabled = true;
+      try { await setPermission(i.dataset.k, i.checked); } catch (e) { i.checked = !i.checked; toast(errText(e)); }
+      i.disabled = false;
+    };
+  });
+
+  root.querySelector('#wa-save').onclick = async () => {
+    await updateDoc(doc(db, 'settings', 'app'), { whatsapp: { enabled: root.querySelector('#wa-on').checked, daysBefore: Number(root.querySelector('#wa-days').value) || 0, template: root.querySelector('#wa-tpl').value } });
+    toast('تم الحفظ');
+  };
+
+  const drawRec = () => {
+    const list = state.settings?.recurringExpenses || [];
+    root.querySelector('#rec').innerHTML = list.map((r) => `<div class="row"><div class="t">${CATEGORIES[r.category] || r.category} ${esc(r.label || '')}<small>يوم ${r.dayOfMonth} من كل شهر</small></div><b>${Number(r.amount).toLocaleString('en-US')}</b><button class="btn ghost" data-rm="${r.id}">حذف</button></div>`).join('');
+    root.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = async () => {
+      if (await confirmDlg('إيقاف هذا المصروف الثابت؟ (ما أُضيف سابقاً يبقى)')) await updateDoc(doc(db, 'settings', 'app'), { recurringExpenses: list.filter((r) => r.id !== b.dataset.rm) });
+    }));
+  };
+  drawRec();
+  root.querySelector('#rc-add').onclick = async () => {
+    const amount = Math.round(Number(root.querySelector('#rc-a').value));
+    if (!(amount > 0)) return toast('أدخل المبلغ');
+    const now = new Date();
+    const item = { id: 'r' + Date.now(), category: root.querySelector('#rc-c').value, amount, dayOfMonth: Number(root.querySelector('#rc-d').value) || 1,
+      label: root.querySelector('#rc-l').value.trim(), startYm: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` };
+    await updateDoc(doc(db, 'settings', 'app'), { recurringExpenses: [...(state.settings?.recurringExpenses || []), item] });
+  };
+  root.querySelector('#id-save').onclick = async () => {
+    const clinicName = root.querySelector('#id-clinic').value.trim(), doctorName = root.querySelector('#id-doctor').value.trim();
+    if (!clinicName || !doctorName) return toast('اكتب اسم العيادة واسم الطبيب');
+    await updateDoc(doc(db, 'settings', 'app'), { clinicName, doctorName });
+    await updateDoc(doc(db, 'users', state.user.uid), { name: doctorName });
+    toast('تم حفظ الهوية');
+  };
+  root.querySelector('#logo-in').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { await updateDoc(doc(db, 'settings', 'app'), { clinicLogo: await compressLogo(f) }); toast('تمت إضافة الشعار'); } catch { toast('تعذر قراءة الصورة'); }
+  };
+  root.querySelector('#logo-rm')?.addEventListener('click', async () => {
+    if (await confirmDlg('إزالة شعار العيادة؟')) { await updateDoc(doc(db, 'settings', 'app'), { clinicLogo: null }); toast('أُزيل الشعار'); }
+  });
+  root.querySelector('#cf').onchange = (e) => updateDoc(doc(db, 'settings', 'app'), { consultFee: Number(e.target.value) || 5000 });
+  root.querySelector('#cons-save').onclick = async () => { await updateDoc(doc(db, 'settings', 'app'), { consentTemplate: root.querySelector('#cons').value.trim() }); toast('تم الحفظ'); };
+
+  root.querySelector('#bk-days').onchange = (e) => updateDoc(doc(db, 'settings', 'app'), { backupEveryDays: Number(e.target.value) || 7 });
+  root.querySelector('#bk-export').onclick = async () => {
+    if (DEMO) return toast('التنزيل غير متاح بالنسخة التجريبية');
+    const msg = root.querySelector('#bk-msg'); msg.textContent = 'جارٍ تجهيز النسخة…';
+    try { const data = await exportAll(); downloadJson(data, 'clinic-backup-' + new Date().toISOString().slice(0, 10) + '.json'); msg.textContent = 'تم التنزيل (' + data.docs.length + ' سجل).'; }
+    catch (e) { msg.textContent = errText(e); }
+  };
+  root.querySelector('#bk-import').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!await confirmDlg('الاسترجاع يكتب فوق البيانات الحالية. المتابعة؟')) return;
+    const msg = root.querySelector('#bk-msg');
+    try {
+      const r = await importAll(JSON.parse(await f.text()), { onProgress: (i, n) => (msg.textContent = i + ' / ' + n) });
+      msg.textContent = 'تم: ' + r.ok + ' سجل، تخطّي ' + r.skipped + ' (محمي ضد التعديل).';
+    } catch (er) { msg.textContent = errText(er); }
+  };
+  root.querySelector('#al-load').onclick = async () => {
+    const list = await getAuditLog();
+    root.querySelector('#al').innerHTML = list.map((a) => `<div class="row"><div class="t">${esc(a.action)} · ${esc(a.entity)}<small>${a.at ? fmtDate(a.at) + ' ' + fmtTime(a.at) : ''} ${a.after != null ? '· ' + esc(String(typeof a.after === 'object' ? JSON.stringify(a.after) : a.after)) : ''}</small></div></div>`).join('') || '<div class="muted">فارغ</div>';
+  };
+
+  const loadUsers = async () => {
+    const box = root.querySelector('#users');
+    try {
+      const us = await listReceptionUsers();
+      box.innerHTML = us.length
+        ? us.map((u) => `<div class="row"><div class="t">${esc(u.name)}<small dir="ltr">${esc(u.email)}</small></div>
+            <span class="badge ${u.active ? 'ok' : 'off'}">${u.active ? 'مفعّل' : 'مغلق'}</span></div>`).join('')
+        : 'لا يوجد حساب استقبال بعد.';
+    } catch (e) { box.textContent = errText(e); }
+  };
+  loadUsers();
+
+  const toggle = (active) => async () => {
+    if (!active && !await confirmDlg('إغلاق حساب الاستقبال وإخراجه الآن؟')) return;
+    try { await setReceptionActive(active); loadUsers(); } catch (e) { toast(errText(e)); }
+  };
+  root.querySelector('#close').onclick = toggle(false);
+  root.querySelector('#open').onclick = toggle(true);
+
+  const f = root.querySelector('#nu');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await createReceptionUser({ name: f.querySelector('[name=name]').value.trim(), email: f.querySelector('[name=email]').value.trim(), password: f.querySelector('[name=password]').value });
+      f.reset(); root.querySelector('#err').textContent = ''; loadUsers();
+    } catch (err) { root.querySelector('#err').textContent = errText(err); }
+  };
+}

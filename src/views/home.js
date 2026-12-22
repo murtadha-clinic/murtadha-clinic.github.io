@@ -1,0 +1,98 @@
+import { esc, fmtMoney } from '../format.js';
+import { ic } from '../icons.js';
+import { go } from '../nav.js';
+import { state, isDoctor, can } from '../session.js';
+import { watchQueue, decideQueue, getFinance, watchAppointments, todayKey, keyToDisplay } from '../data.js';
+import { toast, avatar, logoMark } from '../ui.js';
+
+// الاستقبال: خمس بطاقات. تظهر حسب الصلاحيات.
+const RECEPTION_TILES = [
+  { id: 'new-patient', icon: 'userPlus', title: 'مريض جديد', sub: 'تسجيل ملف وإضافته للدور', perm: 'newPatients' },
+  { id: 'appointments', icon: 'calendar', title: 'المواعيد', sub: 'حجز ومراجعة المواعيد' },
+  { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون', perm: 'inquiry' },
+  { id: 'queue', icon: 'queue', title: 'الجدول (الدور)', sub: 'المنتظرون حسب الأسبقية' },
+  { id: 'messages', icon: 'message', title: 'الرسائل', sub: 'تذكيرات واتساب' },
+];
+
+const DOCTOR_TILES = [
+  { id: 'queue', icon: 'queue', title: 'الدور', sub: 'المنتظرون من الاستقبال' },
+  { id: 'patients', icon: 'users', title: 'المرضى', sub: 'البحث وملفات المرضى' },
+  { id: 'appointments', icon: 'calendar', title: 'المواعيد', sub: 'تقويم الحجوزات' },
+  { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون' },
+  { id: 'messages', icon: 'message', title: 'الرسائل', sub: 'تذكيرات واتساب' },
+  { id: 'lab', icon: 'flask', title: 'المختبر', sub: 'تتبع التركيبات' },
+  { id: 'accounts', icon: 'wallet', title: 'الحسابات', sub: 'الواردات والمصاريف' },
+  { id: 'reports', icon: 'chart', title: 'التقارير', sub: 'يومي، أسبوعي، شهري' },
+  { id: 'control', icon: 'sliders', title: 'لوحة التحكم', sub: 'الصلاحيات والإعدادات' },
+];
+
+function backupDue() {
+  const days = state.settings?.backupEveryDays || 7;
+  const last = state.settings?.lastBackupAt ? new Date(state.settings.lastBackupAt) : null;
+  return !last || (Date.now() - last.getTime()) / 86400000 >= days;
+}
+
+const greeting = () => (new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير');
+
+// قوس الأسنان: زخرفة خافتة بالخلفية الداكنة
+const ARCH = `<svg class="arch" viewBox="0 0 360 200" fill="none" stroke="#fff" stroke-width="1.6" aria-hidden="true">
+  ${Array.from({ length: 13 }, (_, i) => {
+    const a = Math.PI * (0.08 + (i / 12) * 0.84);
+    const x = 180 + Math.cos(a) * 150, y = 20 + Math.sin(a) * 150;
+    const r = i === 0 || i === 12 ? 15 : i < 3 || i > 9 ? 13 : 9;
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}"/>`;
+  }).join('')}</svg>`;
+
+export function renderHome(root) {
+  const doctor = isDoctor();
+  const tiles = (doctor ? DOCTOR_TILES : RECEPTION_TILES).filter((t) => !t.perm || can(t.perm));
+  const name = (state.profile?.name || '').replace(/^د\.\s*/, '');
+  root.innerHTML = `
+    <section class="hero">${ARCH}${state.settings?.clinicLogo ? `<span class="herologo">${logoMark(52, state.settings)}</span>` : ''}
+      <div class="hi">${greeting()}${name ? '، ' + (doctor ? 'د. ' : '') + esc(name) : ''}</div>
+      <div class="dt">${keyToDisplay(todayKey())}</div>
+      <div class="stats">
+        <div class="stat"><b id="s-wait">–</b><span>ينتظرون الآن</span></div>
+        <div class="stat"><b id="s-appt">–</b><span>مواعيد اليوم</span></div>
+        <div class="stat" id="s-3"><b id="s-third">–</b><span>${doctor ? 'بانتظار موافقتك' : 'عند الطبيب'}</span></div>
+      </div>
+    </section>
+    <div class="wrap">
+      ${doctor && backupDue() ? `<div class="banner">${ic('clock', 20)}<span>حان وقت النسخة الاحتياطية. <a href="#" data-go="control">افتح لوحة التحكم</a></span></div>` : ''}
+      ${doctor ? `<div class="card"><h2>${ic('bell', 20)}الإشعارات</h2><div id="notes" class="muted">لا توجد إشعارات حالياً.</div></div>` : ''}
+      <div class="sect">${doctor ? 'الأقسام' : 'ماذا تريد أن تفعل؟'}</div>
+      <div class="tiles">
+        ${tiles.map((t) => `<button class="tile" data-id="${t.id}"><span class="ico">${ic(t.icon, 22)}</span><span><b>${esc(t.title)}</b><small>${esc(t.sub)}</small></span></button>`).join('')}
+      </div>
+    </div>`;
+  root.querySelectorAll('.tile').forEach((b) => (b.onclick = () => go(b.dataset.id)));
+
+  const set = (id, v) => { const el = root.querySelector(id); if (el) el.textContent = v; };
+  const offAppt = watchAppointments(todayKey(), (l) => set('#s-appt', l.filter((a) => a.status !== 'cancelled').length));
+  let seen = new Set();
+  const offQ = watchQueue(async (q) => {
+    set('#s-wait', q.filter((x) => x.status === 'waiting').length);
+    const reqs = q.filter((x) => x.status === 'blocked');
+    set('#s-third', doctor ? reqs.length : q.filter((x) => x.status === 'in').length);
+    if (doctor) root.querySelector('#s-3')?.classList.toggle('hot', reqs.length > 0);
+    const box = root.querySelector('#notes');
+    if (!doctor || !box) return;
+    if (!reqs.length) { box.textContent = 'لا توجد إشعارات حالياً.'; seen = new Set(); return; }
+    const fin = await Promise.all(reqs.map((r) => getFinance(r.patientId)));
+    if (!root.querySelector('#notes')) return;
+    box.className = '';
+    box.innerHTML = reqs.map((r, i) => `<div class="row">
+      ${avatar({ name: r.patientName }, 42)}
+      <div class="t">الاستقبال يطلب الإذن بإضافة <b>${esc(r.patientName)}</b> للجدول
+        <small>عليه ${fmtMoney(fin[i]?.balance || 0)} · <a href="#" data-go="patient/${r.patientId}">فتح الملف ومراجعة الدفعات</a></small></div>
+      <div class="acts"><button class="btn green" data-a="ok" data-id="${r.id}">موافق</button>
+      <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('');
+    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+      await decideQueue(b.dataset.id, b.dataset.a === 'ok');
+      toast(b.dataset.a === 'ok' ? 'تمت الموافقة' : 'تم الاعتذار، يُبلَّغ المراجع بالتسديد');
+    }));
+    if (reqs.some((r) => !seen.has(r.id))) navigator.vibrate?.(200);
+    seen = new Set(reqs.map((r) => r.id));
+  });
+  return () => { offAppt(); offQ(); };
+}

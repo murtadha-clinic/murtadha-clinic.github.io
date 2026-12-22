@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ---------- دوال مساعدة ----------
+    function signedIn() { return request.auth != null; }
+    function profilePath(uid) { return /databases/$(db)/documents/users/$(uid); }
+    function hasProfile() { return signedIn() && exists(profilePath(request.auth.uid)); }
+    function me() { return get(profilePath(request.auth.uid)).data; }
+    function active() { return hasProfile() && me().active == true; }
+    function isDoctor() { return active() && me().role == 'doctor'; }
+    function isReception() { return active() && me().role == 'reception'; }
+    function settingsDoc() { return get(/databases/$(db)/documents/settings/app).data; }
+    function perm(k) { return settingsDoc().permissions[k] == true; }
+
+    // ---------- المستخدمون ----------
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isDoctor());
+      // أول تشغيل: أول حساب يصير طبيب فقط إذا ما كانت العيادة مهيّأة
+      allow create: if isDoctor()
+        || (request.auth.uid == uid
+            && request.resource.data.role == 'doctor'
+            && !exists(/databases/$(db)/documents/settings/app));
+      allow update, delete: if isDoctor();
+    }
+
+    // ---------- الإعدادات والصلاحيات ----------
+    match /settings/{doc} {
+      allow read: if active();
+      allow create: if (doc == 'app' && signedIn()
+                        && !exists(/databases/$(db)/documents/settings/app)
+                        && getAfter(profilePath(request.auth.uid)).data.role == 'doctor')
+                    || isDoctor();
+      allow update, delete: if isDoctor();
+    }
+
+    // ---------- المرضى ----------
+    // ملاحظة: القواعد لا تخفي حقولاً من مستند. لذلك المعلومات الحساسة
+    // (التاريخ الطبي، الأرصدة) في مستندات فرعية منفصلة.
+    match /patients/{pid} {
+      allow read: if isDoctor() || isReception();
+      allow create: if isDoctor() || (isReception() && perm('newPatients'));
+      allow update: if isDoctor() || (isReception()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['chronicAlert', 'fileNo'])
+        && (perm('recordPayments') || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['owes'])));
+      allow delete: if false;
+
+      // التاريخ الطبي الحساس (أمراض معدية...) — الطبيب فقط
+      match /private/{doc} {
+        allow read, write: if isDoctor();
+        // الاستقبال يستطيع إنشاء التاريخ الطبي عند تسجيل مريض جديد فقط (بدون قراءته)
+        allow create: if isReception() && perm('newPatients') && doc == 'medical';
+      }
+      // الرصيد والدين — الطبيب، والاستقبال فقط إذا فُعّل «إظهار مبلغ الدين»
+      match /finance/{doc} {
+        allow read: if isDoctor() || (isReception() && (perm('showDebtAmount') || perm('recordPayments')));
+        allow write: if isDoctor() || (isReception() && perm('recordPayments'));
+      }
+    }
+
+    // ---------- المواعيد والدور ----------
+    match /appointments/{id} {
+      allow read: if isDoctor() || isReception();
+      allow create: if isDoctor() || (isReception() && perm('createAppointment'));
+      allow update: if isDoctor() || isReception();
+      allow delete: if isDoctor();
+    }
+    match /queue/{id} {
+      allow read: if isDoctor() || isReception();
+      allow create: if isDoctor() || (isReception()
+        && (request.resource.data.status == 'blocked'
+            || get(/databases/$(db)/documents/patients/$(request.resource.data.patientId)).data.owes != true));
+      // الاستقبال لا يوافق بنفسه: لا يغيّر blocked/declined إلى waiting
+      allow update: if isDoctor() || (isReception() && (
+        (resource.data.status == 'waiting' && request.resource.data.status in ['waiting', 'removed']) ||
+        (resource.data.status == 'declined' && request.resource.data.status == 'removed')));
+      allow delete: if isDoctor();
+    }
+    match /counters/{id} {
+      allow read, write: if isDoctor() || (isReception() && perm('newPatients'));
+    }
+
+    // ---------- الدفعات: لا تُعدّل ولا تُحذف ----------
+    match /payments/{id} {
+      allow read: if isDoctor();
+      allow create: if isDoctor() || (isReception() && perm('recordPayments')
+        && request.resource.data.recordedBy == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    // ---------- سجل العمليات: إضافة فقط ----------
+    match /auditLog/{id} {
+      allow create: if active() && request.resource.data.userId == request.auth.uid;
+      allow read: if isDoctor();
+      allow update, delete: if false;
+    }
+
+    // ---------- الطبيب فقط ----------
+    match /visits/{id}     { allow read, write: if isDoctor() || (isReception() && perm('recordPayments')); }
+    match /procedures/{id} { allow read, write: if isDoctor(); }
+    match /media/{id}      { allow read, write: if isDoctor(); }
+    match /labOrders/{id}  { allow read, write: if isDoctor(); }
+    match /expenses/{id}   { allow read, write: if isDoctor(); }
+
+    // الإقرارات: تُنشأ مرة وتُقفل
+    match /consents/{id} {
+      allow read, create: if isDoctor();
+      allow update, delete: if false;
+    }
+
+    match /{other=**} { allow read, write: if false; }
+  }
+}
