@@ -281,3 +281,13 @@ html { scroll-padding-bottom: 104px; }
 .herologo { position: absolute; inset-inline-end: 22px; top: 22px; z-index: 1; }
 .herologo .logo { border-radius: 16px; box-shadow: 0 6px 16px -6px rgba(0,0,0,.4); }
 .idrow { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+
+/* الحشوات: المعدنية بالأسود والضوئية بالأزرق */
+.metal { --fill: #000; } .light { --fill: #1559d6; }
+.metal, .light { color: var(--fill); font-weight: 700; border-bottom: 2px solid var(--fill); }
+.chip span.metal, .chip span.light { border: 2px solid var(--fill); color: var(--fill); }
+.hit.metal, .hit.light { box-shadow: 0 0 0 3px var(--fill); }
+.legend i.metal, .legend i.light { background: transparent; border: 2.5px solid var(--fill); }
+.sessions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.sessions button { display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 12px; border: 1px dashed var(--line-2); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13.5px; cursor: pointer; }
+.sessions button.on { border: 1px solid var(--brand); background: var(--brand-50); color: var(--brand); font-weight: 600; }

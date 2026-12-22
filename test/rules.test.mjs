@@ -68,12 +68,28 @@ const pay = (await getDocs(collection(db, 'payments'))).docs[0];
 await no('طبيب: تعديل دفعة', () => updateDoc(pay.ref, { amount: 1 }));
 await no('طبيب: حذف دفعة', () => deleteDoc(pay.ref));
 
+// تعديل الملف والرقم الخاص
+await ok('طبيب: تعديل الملف ورقم خاص', () => D.updatePatient({ ...p, whatsapp: '', phone: '' }, { name: 'علي حسن', whatsapp: '0770', phone: '' }, '0780'));
+eq('الموعد أخذ الرقم الجديد', (await D.getAppointments(D.todayKey()))[0].phone, '0770');
+await ok('طبيب: إخفاء الرقم', () => D.updatePatient({ ...p, whatsapp: '0770', phone: '' }, { name: 'علي حسن', whatsapp: '', phone: '' }, '0770'));
+eq('الرقم انشال من الموعد', (await D.getAppointments(D.todayKey()))[0].phone, '');
+eq('الطبيب يرى الرقم الخاص', await D.getPrivatePhone(p.id), '0770');
+
+await ok('طبيب: جلسة جذر', () => F.setSession(pr, 2, { date: D.todayKey(), note: 'x' }));
+eq('الجلسة لا تغيّر الدين', await F.getPatientDebt(p.id), 25000);
+
 // مراجع مدين
 await as('rec');
+const ap = (await D.getAppointments(D.todayKey()))[0];
+await ok('استقبال: تبليغ الطبيب بالتذكير', () => D.setAppointment(ap.id, { doctorNotify: true }));
+await no('استقبال: قراءة الرقم الخاص', () => D.getPrivatePhone(p.id));
+await no('استقبال: كتابة الرقم الخاص', () => setDoc(ref(`patients/${p.id}/private/contact`), { phone: '1' }));
 await no('استقبال: إدخال مدين بدون موافقة', () => D.addToQueue({ ...p, owes: true }));
 const qid = await ok('استقبال: طلب موافقة', () => D.addToQueue(p, 'walkin', { requestApproval: true }));
 await no('استقبال: يوافق بنفسه', () => D.setQueueStatus(qid, 'waiting'));
-await as('doc'); await ok('طبيب: موافقة', () => D.decideQueue(qid, true));
+await as('doc');
+eq('الطبيب يستلم طلب التذكير', await new Promise((r) => D.watchDoctorReminders((l) => l.length && r(l.length))), 1);
+await ok('طبيب: موافقة', () => D.decideQueue(qid, true));
 
 // تسجيل الدفعات من الاستقبال
 await perm('recordPayments', true);
@@ -97,6 +113,7 @@ await as('rec');
 await no('استقبال مغلق: قراءة المرضى', () => getDocs(collection(db, 'patients')));
 await no('استقبال مغلق: يعيد تفعيل نفسه', () => updateDoc(ref('users/' + recUid), { active: true }));
 await signOut(auth);
+await ok('نسيت كلمة السر', () => S.resetPassword('doc@t.co'));
 await no('بدون دخول: قراءة المرضى', () => getDocs(collection(db, 'patients')));
 
 console.log(bad ? `\n${bad} فشل` : '\nكل الفحوص نجحت');

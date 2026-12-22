@@ -1,5 +1,5 @@
 import {
-  collection, doc, onSnapshot, query, where, runTransaction, addDoc, updateDoc, getDoc, getDocs, setDoc, serverTimestamp,
+  collection, doc, onSnapshot, query, where, runTransaction, writeBatch, addDoc, updateDoc, getDoc, getDocs, setDoc, serverTimestamp,
 } from 'firebase/firestore';
 import { db, auth } from './firebase.js';
 import { audit } from './session.js';
@@ -115,6 +115,29 @@ export async function createPatient(data, medical = null) {
   return { id, ...data, fileNo: Number(id), owes: false };
 }
 
+// رقم يعطيه المريض للطبيب فقط: بمستند private لا يقرؤه الاستقبال
+const contactRef = (pid) => doc(db, 'patients', pid, 'private', 'contact');
+export async function getPrivatePhone(pid) {
+  const s = await getDoc(contactRef(pid));
+  return s.exists() ? s.data().phone : '';
+}
+
+// تعديل ملف المريض (الطبيب). الاسم والهاتف منسوخان بمستندات أخرى فتُحدَّث معه، حتى لا يبقى رقم قديم ظاهراً للاستقبال
+export async function updatePatient(old, patch, privatePhone) {
+  const linked = await Promise.all(['appointments', 'queue', 'labOrders'].map((c) => getDocs(query(collection(db, c), where('patientId', '==', old.id)))));
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'patients', old.id), patch);
+  batch.set(contactRef(old.id), { phone: privatePhone });
+  const oldPhones = ['', old.whatsapp, old.phone];
+  linked.forEach((s, i) => s.docs.forEach((d) => {
+    const up = { patientName: patch.name };
+    if (i === 0 && oldPhones.includes(d.data().phone ?? '')) up.phone = patch.whatsapp || patch.phone;
+    batch.update(d.ref, up);
+  }));
+  await batch.commit();
+  await audit('update', 'patients', old.id);
+}
+
 export async function getFinance(patientId) {
   try {
     const s = await getDoc(doc(db, 'patients', patientId, 'finance', 'balance'));
@@ -169,6 +192,12 @@ export const setAppointment = (id, patch) => updateDoc(doc(db, 'appointments', i
 export function watchAppointments(date, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '==', date)), (s) => {
     fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
+  }, () => fn([]));
+}
+// تذكيرات طلب الاستقبال من الطبيب إرسالها (مريض رقمه عند الطبيب فقط)
+export function watchDoctorReminders(fn) {
+  return onSnapshot(query(collection(db, 'appointments'), where('doctorNotify', '==', true)), (s) => {
+    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && !a.reminderSentAt && a.date >= todayKey()));
   }, () => fn([]));
 }
 export async function getAppointments(date) {

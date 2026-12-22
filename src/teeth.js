@@ -16,7 +16,8 @@ const mark = (t) => (t.primary ? 'ABCDE'[t.n - 1] : String(t.n));
 // نص Palmer: ┘ علوي أيمن، └ علوي أيسر، ┐ سفلي أيمن، ┌ سفلي أيسر
 export const palmerText = (t) => {
   const s = mark(t);
-  return t.arch === 'upper' ? (t.side === 'right' ? s + '┘' : '└' + s) : (t.side === 'right' ? s + '┐' : '┌' + s);
+  const q = t.arch === 'upper' ? (t.side === 'right' ? s + '┘' : '└' + s) : (t.side === 'right' ? s + '┐' : '┌' + s);
+  return `\u2066${q}\u2069`; // عزل الاتجاه: داخل النص العربي ينقلب مكان الرقم حول القوس
 };
 export const toothLabel = (t) => `${ARCH[t.arch]} ${SIDE[t.side]} ${t.primary ? 'لبني ' : ''}${mark(t)}`;
 export const teethSummary = (teeth = []) => teeth.map(palmerText).join('، ');
@@ -50,7 +51,7 @@ for (const arch of ['upper', 'lower']) for (const side of ['right', 'left']) {
 
 /**
  * مخطط الأسنان القابل للضغط. يرجع { get(), clear() }.
- * marks: { key: 'planned|started|done' } لتلوين أسنان لها عمل.
+ * marks: { key: 'planned|started|done' + ' metal|light' لنوع الحشوة } لتلوين أسنان لها عمل.
  */
 export function toothChart(container, { selected = [], marks = {}, onChange, readonly = false } = {}) {
   const sel = new Set(selected);
@@ -62,7 +63,7 @@ export function toothChart(container, { selected = [], marks = {}, onChange, rea
   container.innerHTML = `<div class="chart"><div class="in">
       <div class="dent"><img class="dentimg" src="${occlusalUrl}" alt="مخطط الأسنان" draggable="false">
         ${hits}</div></div></div>
-    ${readonly ? '' : `<div class="legend"><span><i style="background:#f3cf70"></i>مخطط</span><span><i style="background:#6fb2d6"></i>قيد العمل</span><span><i style="background:#55b184"></i>منتهي</span>
+    ${readonly ? '' : `<div class="legend"><span><i style="background:#f3cf70"></i>مخطط</span><span><i style="background:#6fb2d6"></i>قيد العمل</span><span><i style="background:#55b184"></i>منتهي</span><span><i class="metal"></i>حشوة معدنية</span><span><i class="light"></i>حشوة ضوئية</span>
       <span class="palnote">الحلقة الخارجية: الدائمة <bdi>1–8</bdi> · الداخلية: اللبنية <bdi>A–E</bdi> (ترقيم <bdi>Palmer</bdi>)</span></div>
       <div class="muted" id="chosen" style="margin-top:6px"></div>`}`;
   const chosen = container.querySelector('#chosen');

@@ -6,9 +6,23 @@ import { modal, promptDlg, confirmDlg, toast } from './ui.js';
 import { esc, fmtMoney } from './format.js';
 import { ic } from './icons.js';
 
+const FILLINGS = [
+  ['root-rct', 'حشوة جذر RCT'],
+  ['lc-endo-screw', 'حشوة ضوئية تحتها اندو مع سكرو'],
+  ['lc-endo-post', 'حشوة ضوئية تحتها اندو مع وتد'],
+  ['am-endo-screw', 'حشوة معدنية تحتها اندو مع سكرو'],
+  ['am-endo-post', 'حشوة معدنية تحتها اندو مع وتد'],
+  ['lc', 'حشوة ضوئية عادية'],
+  ['am', 'حشوة معدنية عادية'],
+].map(([id, name]) => ({ id, name, price: 0, lab: false }));
+
+// التمييز بالاسم حتى يشمل ما يضيفه الطبيب بنفسه: المعدنية أسود، الضوئية أزرق، وRCT لها جلسات
+export const fillClass = (name) => (/معدني/.test(name || '') ? 'metal' : /ضوئي/.test(name || '') ? 'light' : '');
+export const isRct = (name) => /RCT/i.test(name || '');
+export const typeName = (name) => `<span class="${fillClass(name)}">${esc(name)}</span>`;
+
 export const DEFAULT_TYPES = [
-  { id: 'filling', name: 'حشوة', price: 0, lab: false },
-  { id: 'rct', name: 'حشوة عصب', price: 0, lab: false },
+  ...FILLINGS,
   { id: 'extract', name: 'قلع', price: 0, lab: false },
   { id: 'clean', name: 'تنظيف وتلميع', price: 0, lab: false },
   { id: 'crown', name: 'تاج', price: 0, lab: true },
@@ -21,11 +35,17 @@ export const DEFAULT_TYPES = [
 ];
 
 let local = null, localAt = 0;
-export const getTypes = () => (local && Date.now() - localAt < 4000 ? local : state.settings?.procedureTypes?.length ? state.settings.procedureTypes : DEFAULT_TYPES);
+export function getTypes() {
+  if (local && Date.now() - localAt < 4000) return local;
+  const saved = state.settings?.procedureTypes;
+  if (!saved?.length) return DEFAULT_TYPES;
+  // قائمة محفوظة قبل إضافة أنواع الحشوات: تُضاف لها مرة واحدة
+  return state.settings.typesVersion >= 2 ? saved : [...FILLINGS.filter((f) => !saved.some((s) => s.name === f.name)), ...saved];
+}
 
 async function save(list) {
   local = list; localAt = Date.now();
-  await updateDoc(doc(db, 'settings', 'app'), { procedureTypes: list });
+  await updateDoc(doc(db, 'settings', 'app'), { procedureTypes: list, typesVersion: 2 });
   await audit('update', 'settings', 'procedureTypes', null, list.length);
 }
 
@@ -61,7 +81,7 @@ export function openTypesManager(onChange) {
     const draw = () => {
       const list = getTypes();
       el.querySelector('#tm').innerHTML = `<h2>أنواع الأعمال</h2>
-        <div class="card" style="padding:4px 16px">${list.map((t) => `<div class="row"><div class="t"><b>${esc(t.name)}</b>
+        <div class="card" style="padding:4px 16px">${list.map((t) => `<div class="row"><div class="t"><b>${typeName(t.name)}</b>
           <small>${t.price ? fmtMoney(t.price) : 'بدون كلفة معتادة'}${t.lab ? ' · عمل مخبري' : ''}</small></div>
           <button class="iconbtn" data-e="${t.id}" aria-label="تعديل" style="width:38px;height:38px">${ic('pen', 17)}</button>
           <button class="iconbtn" data-d="${t.id}" aria-label="حذف" style="width:38px;height:38px;color:var(--bad)">${ic('x', 17)}</button></div>`).join('') || '<div class="muted">القائمة فارغة.</div>'}</div>

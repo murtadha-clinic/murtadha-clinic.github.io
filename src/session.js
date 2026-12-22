@@ -1,5 +1,5 @@
 import {
-  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut,
+  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail,
 } from 'firebase/auth';
 import { doc, onSnapshot, getDoc, writeBatch, setDoc, updateDoc, getDocs, collection, query, where, serverTimestamp, addDoc } from 'firebase/firestore';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -85,6 +85,8 @@ export async function login(email, password) {
   state.message = '';
   await signInWithEmailAndPassword(auth, email, password);
 }
+
+export const resetPassword = (email) => sendPasswordResetEmail(auth, email);
 
 export async function logout() {
   state.message = '';

@@ -2,22 +2,24 @@ import { esc, fmtMoney } from '../format.js';
 import { go } from '../nav.js';
 import { confirmDlg, modal, toast } from '../ui.js';
 import { isDoctor } from '../session.js';
-import { getPatients, watchPatients, keyToDisplay } from '../data.js';
+import { getPatients, watchPatients, keyToDisplay, parseDisplayDate, todayKey } from '../data.js';
 import { toothChart, teethSummary, toothKey } from '../teeth.js';
-import { addProcedure, watchProcedures, startProcedure, finishProcedure, setPendingWork, updateProcedure, deleteProcedure, restoreProcedure } from '../finance.js';
+import { addProcedure, watchProcedures, startProcedure, finishProcedure, setPendingWork, updateProcedure, deleteProcedure, restoreProcedure, setSession } from '../finance.js';
 import { openConsent } from '../consent.js';
 import { openPaymentSheet, openCostChange } from './paysheet.js';
 import { createLabOrder, isLabType } from '../lab.js';
-import { getTypes, quickAddType, openTypesManager } from '../ptypes.js';
+import { getTypes, fillClass, isRct, typeName, quickAddType, openTypesManager } from '../ptypes.js';
 import { ic } from '../icons.js';
 import { backBar } from './common.js';
 
 const ST = { planned: ['مخطط', 'warn'], started: ['قيد العمل', ''], done: ['انتهى', 'ok'] };
 
+const SESSIONS = { 1: 'جلسة أولى', 2: 'جلسة ثانية', 3: 'جلسة ثالثة' };
+
 // أزرار اختيار نوع العمل + «إضافة عمل» + «تعديل القائمة»
 function typeChips(box, name, current, onPick) {
   const types = getTypes();
-  box.innerHTML = types.map((t) => `<label class="chip"><input type="radio" name="${name}" value="${esc(t.id)}" ${t.name === current ? 'checked' : ''}><span>${esc(t.name)}</span></label>`).join('')
+  box.innerHTML = types.map((t) => `<label class="chip"><input type="radio" name="${name}" value="${esc(t.id)}" ${t.name === current ? 'checked' : ''}><span class="${fillClass(t.name)}">${esc(t.name)}</span></label>`).join('')
     + `<button type="button" class="chip-add" data-add>${ic('plus', 15)} إضافة عمل</button><button type="button" class="chip-add plain" data-manage>تعديل القائمة</button>`;
   box.querySelectorAll(`input[name=${name}]`).forEach((r) => (r.onchange = () => onPick(types.find((t) => t.id === r.value))));
   box.querySelector('[data-add]').onclick = async () => {
@@ -50,11 +52,37 @@ export function renderWork(root, pid) {
     body();
   };
 
+  const sessionsHtml = (x) => `<div class="sessions">${Object.entries(SESSIONS).map(([n, t]) => {
+    const s = x.sessions?.[n];
+    return `<button type="button" class="${s ? 'on' : ''}" data-ses="${n}" data-id="${x.id}">${s ? ic('check', 14) : ic('plus', 14)} ${t}${s ? ` · ${keyToDisplay(s.date)}` : ''}</button>`;
+  }).join('')}</div>${Object.keys(SESSIONS).filter((n) => x.sessions?.[n]?.note).map((n) => `<small>${SESSIONS[n]}: ${esc(x.sessions[n].note)}</small>`).join('')}`;
+
+  // جلسات حشوة الجذر: عمل واحد بكلفة واحدة، ولكل جلسة تاريخ وملاحظة
+  const openSession = (x, n) => {
+    const s = x.sessions?.[n];
+    modal(`<h2>${SESSIONS[n]} — ${esc(x.type)} ${esc(teethSummary(x.teeth))}</h2>
+      <label class="f">التاريخ (يوم/شهر/سنة)<input id="sd" dir="ltr" inputmode="numeric" value="${keyToDisplay(s?.date || todayKey())}"></label>
+      <label class="f">ملاحظة الجلسة<input id="sn" value="${esc(s?.note || '')}"></label>
+      <div class="error" id="err"></div><button class="btn block" id="ok">حفظ الجلسة</button>
+      ${s ? '<button class="btn ghost block" id="rm" style="margin-top:8px;color:var(--bad)">إلغاء تسجيل الجلسة</button>' : ''}`, (el, close) => {
+      const save = async (v) => {
+        try { await setSession(x.id, n, v); toast('تم الحفظ'); close(); } catch (e) { el.querySelector('#err').textContent = 'تعذر الحفظ: ' + (e.message || e.code); }
+      };
+      el.querySelector('#ok').onclick = () => {
+        const date = parseDisplayDate(el.querySelector('#sd').value);
+        if (!date) return (el.querySelector('#err').textContent = 'التاريخ غير صحيح. اكتبه هكذا: 25/11/2026');
+        save({ date, note: el.querySelector('#sn').value.trim() });
+      };
+      el.querySelector('#rm')?.addEventListener('click', () => save(null));
+    });
+  };
+
   const rowHtml = (x, pick) => `<div class="row" style="align-items:flex-start">
       ${pick ? `<input type="checkbox" data-sel="${x.id}" ${selected.has(x.id) ? 'checked' : ''} style="margin-top:6px">` : ''}
-      <div class="t"><b>${esc(x.type)}</b> <span class="badge ${ST[x.status][1]}">${ST[x.status][0]}</span>
+      <div class="t"><b>${typeName(x.type)}</b> <span class="badge ${ST[x.status][1]}">${ST[x.status][0]}</span>
         <small>${esc(teethSummary(x.teeth) || 'بدون تحديد سن')} ${x.notes ? '· ' + esc(x.notes) : ''}</small>
-        <small>الكلفة ${fmtMoney(x.agreedCost)} · مدفوع ${fmtMoney(x.paid || 0)}${x.finishedAt?.toDate ? ' · انتهى ' + keyToDisplay(x.finishedAt.toDate().toISOString().slice(0, 10)) : ''}</small></div>
+        <small>الكلفة ${fmtMoney(x.agreedCost)} · مدفوع ${fmtMoney(x.paid || 0)}${x.finishedAt?.toDate ? ' · انتهى ' + keyToDisplay(x.finishedAt.toDate().toISOString().slice(0, 10)) : ''}</small>
+        ${isRct(x.type) ? (x.status === 'planned' ? '<small>الجلسات الثلاث تُسجَّل بعد «المباشرة بالعمل»</small>' : sessionsHtml(x)) : ''}</div>
       <div class="acts">
         ${x.status === 'started' ? `<button class="btn green" data-a="fin" data-id="${x.id}">انتهى</button>` : ''}
         ${x.status !== 'planned' ? `<button class="btn" data-a="pay" data-id="${x.id}">دفع</button>` : ''}
@@ -68,13 +96,19 @@ export function renderWork(root, pid) {
       const gone = procs.filter((x) => x.deleted);
       box.innerHTML = `<div class="card">${done.length ? done.map((x) => rowHtml(x, false)).join('') : '<div class="muted">لا يوجد عمل سابق.</div>'}</div>
         ${gone.length ? `<div class="card"><h2>المحذوفة</h2><div class="muted" style="margin-bottom:6px">تبقى محفوظة ويمكن استرجاعها.</div>${gone.map((x) => `<div class="row">
-          <div class="t"><b>${esc(x.type)}</b><small>${esc(teethSummary(x.teeth))} · ${fmtMoney(x.agreedCost)}</small></div>
+          <div class="t"><b>${typeName(x.type)}</b><small>${esc(teethSummary(x.teeth))} · ${fmtMoney(x.agreedCost)}</small></div>
           <button class="btn ghost" data-a="restore" data-id="${x.id}">استرجاع</button></div>`).join('')}</div>` : ''}`;
       wire(box); return;
     }
     const cur = live().filter((x) => x.status !== 'done');
     const marks = {};
-    live().forEach((x) => (x.teeth || []).forEach((t) => (marks[toothKey(t)] = x.status)));
+    const fills = {};
+    // من الأقدم للأحدث: آخر عمل على السن هو الذي يظهر
+    [...live()].reverse().forEach((x) => (x.teeth || []).forEach((t) => {
+      const k = toothKey(t);
+      marks[k] = x.status; fills[k] = fillClass(x.type) || fills[k];
+    }));
+    Object.keys(marks).forEach((k) => { if (fills[k]) marks[k] += ' ' + fills[k]; });
     box.innerHTML = `
       <div class="card"><h2>1) اختيار السن / الأسنان</h2><div id="chart"></div></div>
       <div class="card"><h2>2) العمل</h2>
@@ -166,6 +200,7 @@ export function renderWork(root, pid) {
   };
 
   const wire = (box) => {
+    box.querySelectorAll('[data-ses]').forEach((b) => (b.onclick = () => openSession(procs.find((y) => y.id === b.dataset.id), b.dataset.ses)));
     box.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => (c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel))));
     box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
       const x = procs.find((y) => y.id === b.dataset.id);

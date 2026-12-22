@@ -46,6 +46,11 @@ export async function startProcedure(procId) {
   await audit('start', 'procedures', procId);
 }
 
+export async function setSession(procId, n, session) {
+  await updateDoc(doc(db, 'procedures', procId), { [`sessions.${n}`]: session });
+  await audit('session', 'procedures', procId, null, session ? `${n}:${session.date}` : `${n}:-`);
+}
+
 export async function finishProcedure(procId) {
   await updateDoc(doc(db, 'procedures', procId), { status: 'done', finishedAt: serverTimestamp() });
   await audit('finish', 'procedures', procId);

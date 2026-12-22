@@ -5,7 +5,7 @@ import { promptDlg } from '../ui.js';
 import { db, auth } from '../firebase.js';
 import { esc, fmtMoney, fmtDate } from '../format.js';
 import { isDoctor, state } from '../session.js';
-import { watchPatients, getPatients, getFinance, setOpeningDebt, keyToDisplay, todayKey } from '../data.js';
+import { watchPatients, getPatients, getFinance, getPrivatePhone, setOpeningDebt, keyToDisplay, todayKey } from '../data.js';
 import { watchProcedures, watchPayments, watchVisit, recordConsult } from '../finance.js';
 import { watchLabOrders, STAGES, stageOf } from '../lab.js';
 import { avatar, compressImage, modal, toast } from '../ui.js';
@@ -13,6 +13,8 @@ import { teethSummary } from '../teeth.js';
 import { getMedical, PROTOCOL } from './medical.js';
 import { viewPdf } from '../consent.js';
 import { CONSULT_DEFAULT } from './paysheet.js';
+import { openPatientEdit } from './patientedit.js';
+import { typeName } from '../ptypes.js';
 import { openReceive } from './receive.js';
 import { backBar } from './common.js';
 
@@ -20,7 +22,7 @@ const KIND = { photo: 'صورة', xray: 'أشعة', 'lab-report': 'تحليل' }
 
 export function renderPatientFile(root, id) {
   if (!isDoctor()) { go(''); return; }
-  const S = { procs: [], pays: [], labs: [], media: [], consents: [], visit: null, fin: null, med: null };
+  const S = { procs: [], pays: [], labs: [], media: [], consents: [], visit: null, fin: null, med: null, privPhone: '' };
   const patient = () => getPatients().find((x) => x.id === id);
 
   const draw = () => {
@@ -35,7 +37,10 @@ export function renderPatientFile(root, id) {
       <div class="card" style="display:flex;gap:14px;align-items:center">${avatar(p, 76)}
         <div class="t" style="flex:1"><h2 style="margin:0">${esc(p.name)}</h2>
           <div class="muted">ملف ${p.fileNo} · ${esc(p.gender || '')} ${age ? '· ' + age + ' سنة' : ''} · ${esc(p.area || '')}</div>
-          <div class="muted"><span dir="ltr" style="display:inline-block">${esc(p.whatsapp || '')}</span>${p.phone && p.phone !== p.whatsapp ? ' · <span dir="ltr" style="display:inline-block">' + esc(p.phone) + '</span>' : ''}</div></div>
+          <div class="muted"><span dir="ltr" style="display:inline-block">${esc(p.whatsapp || '')}</span>${p.phone && p.phone !== p.whatsapp ? ' · <span dir="ltr" style="display:inline-block">' + esc(p.phone) + '</span>' : ''}</div>
+          ${S.privPhone ? `<div class="muted">${ic('shield', 15)} رقم خاص بالطبيب: <span dir="ltr" style="display:inline-block">${esc(S.privPhone)}</span></div>`
+            : p.phonePrivate ? `<div class="muted">${ic('shield', 15)} يريد إعطاء رقمه للطبيب فقط. سجّله من «تعديل الملف».</div>` : ''}
+          <button class="btn ghost" id="editp" style="margin-top:8px">${ic('pen', 17)} تعديل الملف</button></div>
         <div style="text-align:center"><div class="muted" style="font-size:12px">${esc(state.settings?.doctorName || 'الطبيب')}</div>${consult}</div></div>
       ${S.med?.infectious?.length ? `<div class="alertbar">${ic('alert', 20)}<div>تنبيه: يلزم اتخاذ إجراءات خاصة<ul>${PROTOCOL.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>` : ''}
       ${p.chronicAlert ? `<div class="alertbar amber">${ic('pulse', 20)}<span>أمراض مزمنة: ${esc((p.intake?.conditions || S.med?.conditions || []).join('، ') || 'راجع التاريخ الطبي')}</span></div>` : ''}
@@ -44,7 +49,7 @@ export function renderPatientFile(root, id) {
       <div class="card"><h2>الشكوى المبدئية</h2><div>${esc(p.chiefComplaint || '—')}</div></div>
       <div class="card"><h2>الأعمال المؤجلة (ما لم يُنجز)</h2>
         ${p.pendingWork ? `<div>${esc(p.pendingWork)}</div>` : ''}
-        ${pending.map((x) => `<div class="row"><div class="t">${esc(x.type)}<small>${esc(teethSummary(x.teeth))}</small></div><span class="badge warn">مخطط</span></div>`).join('')}
+        ${pending.map((x) => `<div class="row"><div class="t">${typeName(x.type)}<small>${esc(teethSummary(x.teeth))}</small></div><span class="badge warn">مخطط</span></div>`).join('')}
         ${!p.pendingWork && !pending.length ? '<div class="muted">لا يوجد.</div>' : ''}</div>
       <div class="card"><h2>المختبر</h2>${S.labs.length ? S.labs.map((o) => `
         <div class="row" style="align-items:flex-start"><div class="t"><b>${esc(o.workType)}</b> ${o.labName ? '· ' + esc(o.labName) : ''}
@@ -66,6 +71,7 @@ export function renderPatientFile(root, id) {
         ${S.media.length ? '' : '<div class="muted">لا يوجد.</div>'}</div></div>`;
 
     root.querySelector('#back').onclick = () => (go('patients'));
+    root.querySelector('#editp').onclick = () => openPatientEdit(p, S.privPhone, (v) => { S.privPhone = v; draw(); });
     root.querySelector('#work').onclick = () => (go('work/' + id));
     root.querySelector('#med').onclick = () => (go('medical/' + id));
     root.querySelector('#recv').onclick = () => openReceive({ patient: p, onDone: async () => { S.fin = await getFinance(id); draw(); } });
@@ -113,6 +119,7 @@ export function renderPatientFile(root, id) {
   ];
   // الرصيد والتاريخ الطبي: قراءة عند الفتح (وتتحدث عند تعديلها من الملف)
   Promise.all([getFinance(id), getMedical(id)]).then(([f, m]) => { S.fin = f; S.med = m; draw(); });
+  getPrivatePhone(id).then((v) => { S.privPhone = v; draw(); });
   // تحديث الرصيد عند تغيّر علامة الدين
   let lastOwes;
   subs.push(watchPatients(async () => { const p = patient(); if (p && p.owes !== lastOwes) { lastOwes = p.owes; S.fin = await getFinance(id); draw(); } }));

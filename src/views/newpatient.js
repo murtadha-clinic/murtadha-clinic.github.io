@@ -42,6 +42,8 @@ export function renderNewPatient(root) {
         <label class="f">رقم الواتساب<input name="whatsapp" dir="ltr" inputmode="tel"></label>
         <label class="f">رقم الاتصال<input name="phone" dir="ltr" inputmode="tel"></label>
       </div>
+      <label class="row"><div class="t">يريد إعطاء رقمه للطبيب فقط<small>اترك الأرقام فارغة، والطبيب يسجّله بنفسه بملف المريض</small></div>
+        <span class="switch"><input type="checkbox" name="phonePrivate"><span></span></span></label>
       <label class="f">الشكوى المبدئية (ما يقوله المراجع)<input name="complaint"></label>
     </div>
     <div class="card"><h2>هل يعاني من:</h2>
@@ -99,7 +101,7 @@ export function renderNewPatient(root) {
       if (!birthDate) return (err.textContent = 'تاريخ الميلاد غير صحيح. اكتبه هكذا: 25/11/1990');
       birthYear = +birthDate.slice(0, 4);
     } else if (F('age').value) birthYear = new Date().getFullYear() - Number(F('age').value);
-    if (!F('whatsapp').value.trim() && !F('phone').value.trim()) return (err.textContent = 'أدخل رقم الواتساب أو رقم الاتصال.');
+    if (!F('phonePrivate').checked && !F('whatsapp').value.trim() && !F('phone').value.trim()) return (err.textContent = 'أدخل رقم الواتساب أو رقم الاتصال.');
     let apptDate = null;
     if (!apptBox.hidden) {
       apptDate = parseDisplayDate(F('adate').value);
@@ -113,6 +115,7 @@ export function renderNewPatient(root) {
       const p = await createPatient({
         name: F('name').value.trim(), area: F('area').value.trim(), gender: (f.querySelector('input[name=gender]:checked')?.value || ''),
         birthDate, birthYear, whatsapp: F('whatsapp').value.trim(), phone: F('phone').value.trim(),
+        phonePrivate: F('phonePrivate').checked,
         chiefComplaint: F('complaint').value.trim(), photoUrl,
         intake: { conditions: conds }, chronicAlert: conds.length > 0,
       }, conds.length || inf.length ? { conditions: conds, infectious: inf } : null);

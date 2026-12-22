@@ -1,8 +1,9 @@
 import { esc } from '../format.js';
 import { DEMO } from '../env.js';
 import { ic } from '../icons.js';
-import { state, login, firstSetup, completeSetupForCurrentUser, logout } from '../session.js';
+import { state, login, firstSetup, completeSetupForCurrentUser, logout, resetPassword } from '../session.js';
 import { auth } from '../firebase.js';
+import { toast } from '../ui.js';
 
 const AUTH_ERRORS = {
   'auth/invalid-credential': 'الإيميل أو كلمة المرور غير صحيحة.',
@@ -36,6 +37,7 @@ export function renderLogin(root) {
     <label class="f">كلمة المرور<input name="password" type="password" dir="ltr" autocomplete="current-password" required></label>
     <div class="error" id="err"></div>
     <button class="btn block" id="go">دخول</button>
+    <p class="muted" style="text-align:center"><a href="#" id="forgot">نسيت كلمة السر؟</a></p>
     <p class="muted" style="text-align:center">أول مرة؟ <a href="#" id="first">تهيئة العيادة</a></p>
   </form></div>`;
   const f = root.querySelector('#f');
@@ -44,6 +46,15 @@ export function renderLogin(root) {
     const go = root.querySelector('#go'); go.disabled = true;
     try { await login(f.querySelector('[name=email]').value.trim(), f.querySelector('[name=password]').value); }
     catch (err) { root.querySelector('#err').textContent = errText(err); go.disabled = false; }
+  };
+  root.querySelector('#forgot').onclick = async (e) => {
+    e.preventDefault();
+    const msg = root.querySelector('#err'), email = f.querySelector('[name=email]').value.trim();
+    if (!email) { msg.textContent = 'اكتب إيميلك بالخانة أعلاه أولاً، ثم اضغط «نسيت كلمة السر؟».'; return; }
+    // الرد نفسه سواء كان الإيميل مسجّلاً أو لا، حتى لا يُكشف من له حساب
+    try { await resetPassword(email); } catch (err) { if (err.code !== 'auth/user-not-found') { msg.textContent = errText(err); return; } }
+    msg.textContent = '';
+    toast('إذا كان الإيميل مسجّلاً ستصلك رسالة لتعيين كلمة سر جديدة. راجع البريد غير المرغوب (Spam) أيضاً.', 8000);
   };
   root.querySelector('#first').onclick = (e) => { e.preventDefault(); renderSetup(root, true); };
 }
@@ -57,7 +68,7 @@ export function renderSetup(root, withAccount = false) {
     <label class="f">اسم الطبيب<input name="doctor" required></label>
     <label class="f">اسم العيادة<input name="clinic" required></label>
     ${needAccount ? `
-    <label class="f">الإيميل<input name="email" type="email" dir="ltr" required></label>
+    <label class="f">الإيميل (حقيقي، لأنه طريق استرجاع كلمة السر)<input name="email" type="email" dir="ltr" required></label>
     <label class="f">كلمة المرور<input name="password" type="password" dir="ltr" minlength="6" required></label>` : ''}
     <div class="error" id="err"></div>
     <button class="btn block" id="go">إنشاء حساب الطبيب</button>

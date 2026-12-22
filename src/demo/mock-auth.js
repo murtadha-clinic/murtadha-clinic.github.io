@@ -29,3 +29,4 @@ export async function createUserWithEmailAndPassword(auth, email) {
 }
 
 export async function signOut(auth) { auth.currentUser = null; notify(auth); }
+export async function sendPasswordResetEmail() {}

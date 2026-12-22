@@ -2,7 +2,8 @@ import { esc, fmtMoney } from '../format.js';
 import { ic } from '../icons.js';
 import { go } from '../nav.js';
 import { state, isDoctor, can } from '../session.js';
-import { watchQueue, decideQueue, getFinance, watchAppointments, todayKey, keyToDisplay } from '../data.js';
+import { watchQueue, decideQueue, getFinance, getPrivatePhone, watchDoctorReminders, watchAppointments, setAppointment, todayKey, keyToDisplay } from '../data.js';
+import { sendReminder } from './messages.js';
 import { toast, avatar, logoMark } from '../ui.js';
 
 // الاستقبال: خمس بطاقات. تظهر حسب الصلاحيات.
@@ -69,30 +70,47 @@ export function renderHome(root) {
 
   const set = (id, v) => { const el = root.querySelector(id); if (el) el.textContent = v; };
   const offAppt = watchAppointments(todayKey(), (l) => set('#s-appt', l.filter((a) => a.status !== 'cancelled').length));
-  let seen = new Set();
-  const offQ = watchQueue(async (q) => {
+  let seen = new Set(), rems = [], reqs = [], turn = 0;
+  const offR = doctor ? watchDoctorReminders((l) => { rems = l; notes(); }) : () => {};
+  const offQ = watchQueue((q) => {
     set('#s-wait', q.filter((x) => x.status === 'waiting').length);
-    const reqs = q.filter((x) => x.status === 'blocked');
+    reqs = q.filter((x) => x.status === 'blocked');
     set('#s-third', doctor ? reqs.length : q.filter((x) => x.status === 'in').length);
     if (doctor) root.querySelector('#s-3')?.classList.toggle('hot', reqs.length > 0);
+    notes();
+  });
+  async function notes() {
+    const my = ++turn;
     const box = root.querySelector('#notes');
     if (!doctor || !box) return;
-    if (!reqs.length) { box.textContent = 'لا توجد إشعارات حالياً.'; seen = new Set(); return; }
-    const fin = await Promise.all(reqs.map((r) => getFinance(r.patientId)));
-    if (!root.querySelector('#notes')) return;
+    if (!reqs.length && !rems.length) { box.textContent = 'لا توجد إشعارات حالياً.'; seen = new Set(); return; }
+    const [fin, phones] = await Promise.all([
+      Promise.all(reqs.map((r) => getFinance(r.patientId))),
+      Promise.all(rems.map((a) => (a.phone ? a.phone : getPrivatePhone(a.patientId).catch(() => '')))),
+    ]);
+    if (my !== turn || !root.querySelector('#notes')) return;
+    const list = rems;
     box.className = '';
     box.innerHTML = reqs.map((r, i) => `<div class="row">
       ${avatar({ name: r.patientName }, 42)}
       <div class="t">الاستقبال يطلب الإذن بإضافة <b>${esc(r.patientName)}</b> للجدول
         <small>عليه ${fmtMoney(fin[i]?.balance || 0)} · <a href="#" data-go="patient/${r.patientId}">فتح الملف ومراجعة الدفعات</a></small></div>
       <div class="acts"><button class="btn green" data-a="ok" data-id="${r.id}">موافق</button>
-      <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('');
+      <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('') + list.map((a, i) => `<div class="row">
+      ${avatar({ name: a.patientName }, 42)}
+      <div class="t">ذكّر <b>${esc(a.patientName)}</b> بموعده
+        <small>${keyToDisplay(a.date)} الساعة ${esc(a.time)} · ${phones[i] ? `<bdi dir="ltr">${esc(phones[i])}</bdi>` : 'لا يوجد رقم مسجّل'}</small></div>
+      <div class="acts">${phones[i] ? `<button class="btn green" data-rem="${i}">واتساب</button>` : `<button class="btn ghost" data-go="patient/${a.patientId}">فتح الملف</button>`}
+      <button class="btn ghost" data-told="${i}">بلّغته</button></div></div>`).join('');
+    box.querySelectorAll('[data-rem]').forEach((b) => (b.onclick = () => sendReminder(list[b.dataset.rem], phones[b.dataset.rem])));
+    box.querySelectorAll('[data-told]').forEach((b) => (b.onclick = () => setAppointment(list[b.dataset.told].id, { reminderSentAt: new Date().toISOString() })));
     box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
       await decideQueue(b.dataset.id, b.dataset.a === 'ok');
       toast(b.dataset.a === 'ok' ? 'تمت الموافقة' : 'تم الاعتذار، يُبلَّغ المراجع بالتسديد');
     }));
-    if (reqs.some((r) => !seen.has(r.id))) navigator.vibrate?.(200);
-    seen = new Set(reqs.map((r) => r.id));
-  });
-  return () => { offAppt(); offQ(); };
+    const ids = [...reqs, ...list].map((r) => r.id);
+    if (ids.some((x) => !seen.has(x))) navigator.vibrate?.(200);
+    seen = new Set(ids);
+  }
+  return () => { offAppt(); offQ(); offR(); };
 }
