@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS = {
     createAppointment: true,   // إنشاء موعد جديد
     inquiry: true,             // الاستعلام
     newPatients: true,         // استقبال مرضى جدد
-    showDebtAmount: false,     // إظهار مبلغ الدين (مخفي = «عليه مبلغ» فقط)
+    showDebtAmount: true,      // إظهار مبلغ الدين (مخفي = «عليه مبلغ» فقط)
     recordPayments: false,     // تسجيل الدفعات
   },
 };

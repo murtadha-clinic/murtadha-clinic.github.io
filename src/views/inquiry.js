@@ -1,4 +1,4 @@
-import { esc, fmtMoney } from '../format.js';
+import { esc, fmtMoney, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { can, isDoctor } from '../session.js';
 import { todayKey, keyToDisplay, watchAppointments, watchQueue, watchPatients, getFinance, getPatients } from '../data.js';
@@ -21,7 +21,7 @@ export function renderInquiry(root) {
       [['حجوزات اليوم', appts.filter((a) => a.status !== 'cancelled').length], ['بانتظار الوصول', booked], ['ينتظرون الآن', waiting]]
         .map(([t, n]) => `<div class="tile" style="min-height:90px"><span style="font-size:32px">${n}</span>${t}</div>`).join('');
     root.querySelector('#appts').innerHTML = appts.length
-      ? appts.map((a) => `<div class="row"><b dir="ltr">${esc(a.time)}</b><div class="t">${esc(a.patientName)}</div>
+      ? appts.map((a) => `<div class="row"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}</div>
           <span class="badge ${a.status === 'arrived' ? 'ok' : a.status === 'cancelled' ? 'off' : ''}">${{ booked: 'محجوز', arrived: 'وصل', cancelled: 'ملغى' }[a.status]}</span></div>`).join('')
       : 'لا حجوزات اليوم.';
   };

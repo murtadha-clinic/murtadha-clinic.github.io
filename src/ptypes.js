@@ -7,7 +7,7 @@ import { esc, fmtMoney } from './format.js';
 import { ic } from './icons.js';
 
 const FILLINGS = [
-  ['root-rct', 'حشوة جذر RCT'],
+  ['root-rct', 'RCT'],
   ['lc-endo-screw', 'حشوة ضوئية تحتها اندو مع سكرو'],
   ['lc-endo-post', 'حشوة ضوئية تحتها اندو مع وتد'],
   ['am-endo-screw', 'حشوة معدنية تحتها اندو مع سكرو'],
@@ -15,6 +15,9 @@ const FILLINGS = [
   ['lc', 'حشوة ضوئية عادية'],
   ['am', 'حشوة معدنية عادية'],
 ].map(([id, name]) => ({ id, name, price: 0, lab: false }));
+
+// الاسم القديم محفوظ بأعمال وقوائم سابقة: يُعرض بالاسم الجديد
+export const renamed = (name) => (name === 'حشوة جذر RCT' ? 'RCT' : name);
 
 // التمييز بالاسم حتى يشمل ما يضيفه الطبيب بنفسه: المعدنية أسود، الضوئية أزرق، وRCT لها جلسات
 export const fillClass = (name) => (/معدني/.test(name || '') ? 'metal' : /ضوئي/.test(name || '') ? 'light' : '');
@@ -37,8 +40,9 @@ export const DEFAULT_TYPES = [
 let local = null, localAt = 0;
 export function getTypes() {
   if (local && Date.now() - localAt < 4000) return local;
-  const saved = state.settings?.procedureTypes;
-  if (!saved?.length) return DEFAULT_TYPES;
+  const saved = (state.settings?.procedureTypes || []).map((t) => ({ ...t, name: renamed(t.name) }))
+    .filter((t, i, a) => a.findIndex((x) => x.name === t.name) === i);
+  if (!saved.length) return DEFAULT_TYPES;
   // قائمة محفوظة قبل إضافة أنواع الحشوات: تُضاف لها مرة واحدة
   return state.settings.typesVersion >= 2 ? saved : [...FILLINGS.filter((f) => !saved.some((s) => s.name === f.name)), ...saved];
 }

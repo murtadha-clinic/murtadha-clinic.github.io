@@ -11,10 +11,11 @@ import { createLabOrder, isLabType } from '../lab.js';
 import { getTypes, fillClass, isRct, typeName, quickAddType, openTypesManager } from '../ptypes.js';
 import { ic } from '../icons.js';
 import { backBar } from './common.js';
+import { syncWorkLog } from '../worklog.js';
 
-const ST = { planned: ['مخطط', 'warn'], started: ['قيد العمل', ''], done: ['انتهى', 'ok'] };
+export const ST = { planned: ['مخطط', 'warn'], started: ['قيد العمل', ''], done: ['انتهى', 'ok'] };
 
-const SESSIONS = { 1: 'جلسة أولى', 2: 'جلسة ثانية', 3: 'جلسة ثالثة' };
+export const SESSIONS = { 1: 'جلسة أولى', 2: 'جلسة ثانية', 3: 'جلسة ثالثة' };
 
 // أزرار اختيار نوع العمل + «إضافة عمل» + «تعديل القائمة»
 function typeChips(box, name, current, onPick) {
@@ -36,7 +37,8 @@ function typeChips(box, name, current, onPick) {
 export function renderWork(root, pid) {
   if (!isDoctor()) { go(''); return; }
   let tab = 'current', procs = [], chart = null;
-  let form = { type: '', notes: '', cost: '', teeth: [] };
+  const blank = () => ({ type: '', notes: '', comp: '', cost: '', teeth: [] });
+  let form = blank();
   const selected = new Set();
   const patient = () => getPatients().find((p) => p.id === pid);
   const live = () => procs.filter((x) => !x.deleted);
@@ -81,6 +83,7 @@ export function renderWork(root, pid) {
       ${pick ? `<input type="checkbox" data-sel="${x.id}" ${selected.has(x.id) ? 'checked' : ''} style="margin-top:6px">` : ''}
       <div class="t"><b>${typeName(x.type)}</b> <span class="badge ${ST[x.status][1]}">${ST[x.status][0]}</span>
         <small>${esc(teethSummary(x.teeth) || 'بدون تحديد سن')} ${x.notes ? '· ' + esc(x.notes) : ''}</small>
+        ${x.complication ? `<div class="comp">${ic('alert', 15)} كمبلكيشن: ${esc(x.complication)}</div>` : ''}
         <small>الكلفة ${fmtMoney(x.agreedCost)} · مدفوع ${fmtMoney(x.paid || 0)}${x.finishedAt?.toDate ? ' · انتهى ' + keyToDisplay(x.finishedAt.toDate().toISOString().slice(0, 10)) : ''}</small>
         ${isRct(x.type) ? (x.status === 'planned' ? '<small>الجلسات الثلاث تُسجَّل بعد «المباشرة بالعمل»</small>' : sessionsHtml(x)) : ''}</div>
       <div class="acts">
@@ -114,6 +117,7 @@ export function renderWork(root, pid) {
       <div class="card"><h2>2) العمل</h2>
         <div class="f">نوع العمل</div><div class="chips" id="types" style="margin-bottom:14px"></div>
         <label class="f">ملاحظات<input id="notes" value="${esc(form.notes)}"></label>
+        <label class="f comp-f">كمبلكيشن (يظهر للطبيب فقط)<input id="comp" value="${esc(form.comp)}"></label>
         <label class="f">الكلفة المتفق عليها (د.ع)<input id="cost" type="number" min="0" inputmode="numeric" value="${esc(form.cost)}"></label>
         <div class="error" id="err"></div>
         <button class="btn block" id="add">إضافة لخطة العلاج</button></div>
@@ -131,6 +135,7 @@ export function renderWork(root, pid) {
       if (t?.price && !c.value) { c.value = t.price; form.cost = String(t.price); }
     });
     box.querySelector('#notes').oninput = (e) => (form.notes = e.target.value);
+    box.querySelector('#comp').oninput = (e) => (form.comp = e.target.value);
     box.querySelector('#cost').oninput = (e) => (form.cost = e.target.value);
     box.querySelector('#add').onclick = async () => {
       const err = box.querySelector('#err'); err.textContent = '';
@@ -138,14 +143,14 @@ export function renderWork(root, pid) {
       if (!type) return (err.textContent = 'اختر نوع العمل من القائمة، أو أضف نوعاً جديداً.');
       if (form.cost === '' || !(Number(form.cost) >= 0)) return (err.textContent = 'حدد الكلفة المتفق عليها قبل البدء.');
       const teeth = chart.get();
-      const id = await addProcedure({ patientId: pid, teeth, type, notes: form.notes.trim(), agreedCost: Number(form.cost) });
+      const id = await addProcedure({ patientId: pid, teeth, type, notes: form.notes.trim(), complication: form.comp.trim(), agreedCost: Number(form.cost) });
       const typeObj = getTypes().find((t) => t.name === type);
       if ((typeObj ? typeObj.lab : isLabType(type)) && await confirmDlg('هذا عمل مخبري. إنشاء عمل في المختبر وربطه بالمريض؟')) {
         await createLabOrder({ patientId: pid, patientName: patient().name, procedureId: id, workType: type, teeth, notes: form.notes.trim() });
         toast('أُنشئ عمل المختبر');
       }
       selected.add(id);
-      form = { type: '', notes: '', cost: '', teeth: [] };
+      form = blank();
       body();
       toast('أُضيف العمل لخطة العلاج');
     };
@@ -171,6 +176,7 @@ export function renderWork(root, pid) {
     modal(`<h2>تعديل العمل</h2>
       <div class="f">نوع العمل</div><div class="chips" id="etypes" style="margin-bottom:14px"></div>
       <label class="f">ملاحظات<input id="en" value="${esc(x.notes || '')}"></label>
+      <label class="f comp-f">كمبلكيشن (يظهر للطبيب فقط)<input id="ek" value="${esc(x.complication || '')}"></label>
       <label class="f">الكلفة المتفق عليها (د.ع)<input id="ec" type="number" min="0" inputmode="numeric" value="${x.agreedCost}"></label>
       <div class="f">الحالة</div>
       <div class="seg" style="margin-bottom:14px">${Object.entries(ST).map(([k, [t]]) => `<label><input type="radio" name="es" value="${k}" ${x.status === k ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
@@ -184,7 +190,7 @@ export function renderWork(root, pid) {
       el.querySelector('#save').onclick = async () => {
         const cost = el.querySelector('#ec').value;
         if (cost === '' || !(Number(cost) >= 0)) return (el.querySelector('#err').textContent = 'أدخل الكلفة.');
-        await updateProcedure(x.id, { type, notes: el.querySelector('#en').value.trim(), teeth: ch.get(), agreedCost: Number(cost), status: el.querySelector('input[name=es]:checked').value });
+        await updateProcedure(x.id, { type, notes: el.querySelector('#en').value.trim(), complication: el.querySelector('#ek').value.trim(), teeth: ch.get(), agreedCost: Number(cost), status: el.querySelector('input[name=es]:checked').value });
         toast('تم حفظ التعديل'); close();
       };
       el.querySelector('#del').onclick = async () => {
@@ -217,7 +223,7 @@ export function renderWork(root, pid) {
   };
 
   const u1 = watchPatients(() => { if (!root.querySelector('#body')) shell(); });
-  const u2 = watchProcedures(pid, (l) => { procs = l; if (root.querySelector('#body')) body(); else shell(); });
+  const u2 = watchProcedures(pid, (l) => { procs = l; if (root.querySelector('#body')) body(); else shell(); syncWorkLog(pid); });
   shell();
   return () => { u1(); u2(); };
 }

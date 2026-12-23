@@ -1,10 +1,10 @@
-import { esc } from '../format.js';
+import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { state, isDoctor } from '../session.js';
-import { todayKey, addDays, keyToDisplay, watchAppointments, setAppointment, waNumber, getPrivatePhone } from '../data.js';
+import { todayKey, addDays, keyToDisplay, watchAppointments, setAppointment, waNumber, getPrivatePhone, watchPatients, getPatients } from '../data.js';
 import { openLink, toast } from '../ui.js';
 import { ic } from '../icons.js';
-import { backBar } from './common.js';
+import { backBar, knownRows } from './common.js';
 
 export const DEFAULT_WA = {
   enabled: true, daysBefore: 1,
@@ -14,7 +14,7 @@ export const DEFAULT_WA = {
 export const waSettings = () => ({ ...DEFAULT_WA, ...(state.settings?.whatsapp || {}) });
 
 export function sendReminder(a, phone) {
-  const text = waSettings().template.replace('{doctor}', state.settings?.doctorName || '').replace('{date}', keyToDisplay(a.date)).replace('{time}', a.time);
+  const text = waSettings().template.replace('{doctor}', state.settings?.doctorName || '').replace('{date}', keyToDisplay(a.date)).replace('{time}', fmt12(a.time));
   openLink(`https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`, text);
   setAppointment(a.id, { reminderSentAt: new Date().toISOString() });
 }
@@ -29,6 +29,11 @@ export function renderMessages(root) {
       <p class="muted">يفتح واتساب برسالة جاهزة، وتضغط إرسال. (الإرسال الآلي الكامل يحتاج واتساب بزنس المدفوع)</p></div></div>`;
   root.querySelector('#back').onclick = () => (go(''));
 
+  const noPhone = (a) => {
+    const p = getPatients().find((x) => x.id === a.patientId);
+    const known = knownRows(p);
+    return `<small>${!isDoctor() && (p?.phonePrivate || !known) ? 'الرقم عند الطبيب' : 'لا يوجد رقم مسجّل'}${known ? ' — معروفون لدينا:' : ''}</small>${known}`;
+  };
   let off = null;
   const load = () => {
     off?.();
@@ -40,7 +45,7 @@ export function renderMessages(root) {
       await Promise.all(rows.map(async (a) => { phones[a.id] = a.phone || (isDoctor() ? await getPrivatePhone(a.patientId).catch(() => '') : ''); }));
       if (!root.querySelector('#list') || date !== addDays(todayKey(), Number(root.querySelector('#when').value))) return;
       root.querySelector('#list').innerHTML = rows.length ? rows.map((a) => `
-        <div class="row"><b dir="ltr">${esc(a.time)}</b><div class="t">${esc(a.patientName)}${phones[a.id] ? `<small dir="ltr">${esc(phones[a.id])}</small>` : `<small>${isDoctor() ? 'لا يوجد رقم مسجّل' : 'الرقم عند الطبيب'}</small>`}</div>
+        <div class="row"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}${phones[a.id] ? `<small dir="ltr">${esc(phones[a.id])}</small>` : noPhone(a)}</div>
           ${a.reminderSentAt ? `<span class="badge ok">${ic('check', 14)} أُرسلت</span>` : ''}
           ${phones[a.id] ? `<button class="btn green" data-id="${a.id}" ${wa.enabled ? '' : 'disabled'}>واتساب</button>`
             : isDoctor() ? `<button class="btn ghost" data-go="patient/${a.patientId}">فتح الملف</button>`
@@ -59,6 +64,7 @@ export function renderMessages(root) {
     });
   };
   root.querySelector('#when').onchange = load;
+  const un = watchPatients(load);
   load();
-  return () => off?.();
+  return () => { off?.(); un(); };
 }

@@ -12,7 +12,7 @@ export function buildSeed() {
 
   put('settings/app', {
     initialized: true, clinicName: 'عيادة د. أحمد لطب الأسنان', doctorName: 'أحمد',
-    permissions: { createAppointment: true, inquiry: true, newPatients: true, showDebtAmount: false, recordPayments: false },
+    permissions: { createAppointment: true, inquiry: true, newPatients: true, showDebtAmount: true, recordPayments: false },
     whatsapp: { enabled: true, daysBefore: 1 }, consultFee: 5000, lastBackupAt: new Date().toISOString(), backupEveryDays: 7,
     recurringExpenses: [
       { id: 'r1', category: 'rent', amount: 500000, dayOfMonth: 1, label: 'إيجار العيادة', startYm: ym },
@@ -50,7 +50,7 @@ export function buildSeed() {
 
   // إجراءات
   const pr = (id, pid, teeth, type, cost, status, charged, paid, daysAgo, notes = '') =>
-    put(`procedures/${id}`, { patientId: pid, teeth, type, notes, agreedCost: cost, charged, paid, status, createdAt: at(-daysAgo), createdBy: 'doc1',
+    put(`procedures/${id}`, { patientId: pid, teeth, type, notes, complication: id === 'pr7' ? 'انكسار إبرة بالقناة الإنسية' : '', agreedCost: cost, charged, paid, status, createdAt: at(-daysAgo), createdBy: 'doc1',
       ...(status !== 'planned' ? { startedAt: at(-daysAgo) } : {}), ...(status === 'done' ? { finishedAt: at(-daysAgo) } : {}) });
   const T = (arch, side, n, primary = false) => ({ arch, side, n, primary });
   pr('pr1', '1', [T('lower', 'right', 6)], 'حشوة', 60000, 'done', 60000, 60000, 5);

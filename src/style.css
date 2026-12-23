@@ -291,3 +291,10 @@ html { scroll-padding-bottom: 104px; }
 .sessions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .sessions button { display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 0 12px; border-radius: 12px; border: 1px dashed var(--line-2); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13.5px; cursor: pointer; }
 .sessions button.on { border: 1px solid var(--brand); background: var(--brand-50); color: var(--brand); font-weight: 600; }
+
+/* كمبلكيشن (الطبيب فقط) */
+.comp { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0; padding: 4px 10px; border-radius: 10px; background: #ffe14d; color: #3d3000; font-size: 13.5px; font-weight: 600; }
+label.comp-f input { background: #fff3a8; border-color: #e0b800; }
+.tm { min-width: 70px; white-space: nowrap; }
+.time12 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+.time12 select { width: 100%; min-height: 48px; padding: 8px; border: 1px solid var(--line-2); border-radius: 13px; background: var(--surface); font-size: 16px; color: var(--ink); }

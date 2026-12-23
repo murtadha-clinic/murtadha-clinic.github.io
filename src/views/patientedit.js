@@ -1,6 +1,6 @@
 import { esc } from '../format.js';
 import { ic } from '../icons.js';
-import { avatar, compressImage, modal, toast } from '../ui.js';
+import { avatar, compressImage, modal, toast, knownPicker } from '../ui.js';
 import { updatePatient, parseDisplayDate, keyToDisplay } from '../data.js';
 
 // تعديل معلومات ملف المريض (الطبيب فقط، ومحمي بقواعد Firestore)
@@ -13,6 +13,7 @@ export function openPatientEdit(p, privatePhone, onSaved) {
       <button type="button" class="btn ghost" id="nophoto">إزالة الصورة</button></div>
     <label class="f">الاسم الكامل<input name="name" required value="${esc(p.name)}" autocomplete="off"></label>
     <label class="f">العنوان / المنطقة<input name="area" value="${esc(p.area || '')}"></label>
+    <label class="f">أقرب نقطة دالة<input name="landmark" value="${esc(p.landmark || '')}"></label>
     <div class="f">الجنس<div class="seg">${['ذكر', 'أنثى'].map((g) => `<label><input type="radio" name="gender" value="${g}" ${p.gender === g ? 'checked' : ''}><span>${g}</span></label>`).join('')}</div></div>
     <div class="grid2">
       <label class="f">تاريخ الميلاد (يوم/شهر/سنة)<input name="birth" dir="ltr" inputmode="numeric" placeholder="25/11/1990" value="${p.birthDate ? keyToDisplay(p.birthDate) : ''}"></label>
@@ -22,11 +23,13 @@ export function openPatientEdit(p, privatePhone, onSaved) {
       <label class="f">رقم الاتصال<input name="phone" dir="ltr" inputmode="tel" value="${esc(p.phone || '')}"></label></div>
     <label class="f">${ic('shield', 16)} رقم خاص (يظهر للطبيب فقط)<input name="priv" dir="ltr" inputmode="tel" value="${esc(privatePhone)}"></label>
     <p class="muted">لإخفاء رقم مسجّل عن الاستقبال: انقله إلى «رقم خاص» وامسحه من الخانتين أعلاه.</p>
+    <div class="f">أشخاص معروفون لدينا (مراجعون سابقون)<div id="known" style="margin-top:6px"></div></div>
     <label class="f">الشكوى المبدئية<input name="complaint" value="${esc(p.chiefComplaint || '')}"></label>
     <div class="error" id="err"></div><button class="btn block" id="ok">حفظ</button></form>`, (el, close) => {
     const f = el.querySelector('#pe');
     const F = (n) => f.querySelector(`[name=${n}]`).value.trim();
     const err = el.querySelector('#err');
+    const known = knownPicker(el.querySelector('#known'), p.known, p.id);
     const show = () => { el.querySelector('#ph').innerHTML = avatar({ name: p.name, photoUrl }, 84); el.querySelector('#nophoto').hidden = !photoUrl; };
     show();
     el.querySelector('#nophoto').onclick = () => { photoUrl = null; show(); };
@@ -42,7 +45,7 @@ export function openPatientEdit(p, privatePhone, onSaved) {
       const btn = el.querySelector('#ok'); btn.disabled = true;
       try {
         await updatePatient(p, {
-          name: F('name'), area: F('area'), gender: f.querySelector('input[name=gender]:checked')?.value || '',
+          name: F('name'), area: F('area'), landmark: F('landmark'), known: known.get(), gender: f.querySelector('input[name=gender]:checked')?.value || '',
           birthDate, birthYear: birthDate ? +birthDate.slice(0, 4) : F('age') ? thisYear - Number(F('age')) : null,
           whatsapp: F('whatsapp'), phone: F('phone'), chiefComplaint: F('complaint'), photoUrl,
           phonePrivate: !F('whatsapp') && !F('phone') && !!(F('priv') || p.phonePrivate),

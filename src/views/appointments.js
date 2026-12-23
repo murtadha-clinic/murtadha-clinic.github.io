@@ -1,4 +1,4 @@
-import { esc } from '../format.js';
+import { esc, fmt12 } from '../format.js';
 import { ic } from '../icons.js';
 import { go } from '../nav.js';
 import { confirmDlg } from '../ui.js';
@@ -6,7 +6,7 @@ import { can } from '../session.js';
 import {
   todayKey, addDays, keyToDisplay, watchAppointments, createAppointment, setAppointment, getPatients, watchPatients,
 } from '../data.js';
-import { modal, patientPicker, handleArrival, toast } from '../ui.js';
+import { modal, patientPicker, handleArrival, toast, time12 } from '../ui.js';
 import { backBar } from './common.js';
 
 const TYPE = { confirmed: 'مؤكد', scheduled: 'مجدول' };
@@ -42,7 +42,7 @@ export function renderAppointments(root) {
     if (!active.length) { box.innerHTML = '<div class="muted">لا توجد مواعيد بهذا اليوم.</div>'; return; }
     box.innerHTML = active.map((a) => {
       const [sl, sc] = ST[a.status] || ['', ''];
-      return `<div class="row"><b dir="ltr" style="min-width:52px">${esc(a.time || '')}</b>
+      return `<div class="row"><b class="tm">${esc(fmt12(a.time))}</b>
         <div class="t">${esc(a.patientName)}<small>${esc(a.phone || '')} · ${TYPE[a.type] || ''}${a.recurrence ? ' · ' + REC[a.recurrence] : ''}${a.note ? ' · ' + esc(a.note) : ''}</small></div>
         <span class="badge ${sc}">${sl}</span>
         ${a.status === 'booked' && day === todayKey() && a.patientId ? `<button class="btn green" data-a="arr" data-id="${a.id}">وصل</button>` : ''}
@@ -72,12 +72,13 @@ export function renderAppointments(root) {
         <label class="f">الاسم (إذا غير مسجّل)<input id="nm"></label>
         <label class="f">الهاتف<input id="ph" dir="ltr" inputmode="tel"></label></div>
       <div class="grid2">
-        <label class="f">الساعة<input id="tm" type="time" dir="ltr" value="10:00" required></label>
+        <div class="f">الساعة<input id="tm" type="hidden" value="10:00"></div>
         <label class="f">النوع<select id="ty"><option value="confirmed">مؤكد</option><option value="scheduled">مجدول (مراجعة دورية)</option></select></label></div>
       <label class="f" id="rc" hidden>التكرار<select id="rec"><option value="">بدون</option><option value="1">كل شهر</option><option value="2">كل شهرين</option><option value="3">كل 3 أشهر</option></select></label>
       <label class="f">ملاحظة<input id="nt"></label>
       <div class="error" id="err"></div>
       <button class="btn block" id="ok">حفظ الموعد</button>`, (el, close) => {
+      time12(el.querySelector('#tm'));
       patientPicker(el.querySelector('#pk'), (p) => {
         picked = p;
         el.querySelector('#sel').textContent = `تم اختيار ${p.name} — ملف ${p.fileNo}`;
@@ -89,7 +90,7 @@ export function renderAppointments(root) {
         const name = el.querySelector('#nm').value.trim(), time = el.querySelector('#tm').value;
         if (!name || !time) return (el.querySelector('#err').textContent = 'الاسم والساعة مطلوبان.');
         const clash = list.find((a) => a.time === time && a.status === 'booked');
-        if (clash && !await confirmDlg(`يوجد موعد آخر الساعة ${time} (${clash.patientName}). حجز على أي حال؟`)) return;
+        if (clash && !await confirmDlg(`يوجد موعد آخر الساعة ${fmt12(time)} (${clash.patientName}). حجز على أي حال؟`)) return;
         await createAppointment({
           patientId: picked?.id ?? null, patientName: name, phone: el.querySelector('#ph').value.trim(),
           date: day, time, type: el.querySelector('#ty').value,

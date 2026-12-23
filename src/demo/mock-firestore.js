@@ -9,7 +9,7 @@ export class Timestamp {
 const SERVER_TS = { __serverTs: true };
 export const serverTimestamp = () => SERVER_TS;
 
-const KEY = 'dental-demo-v1';
+const KEY = 'dental-demo-v2';
 const store = new Map(); // path -> data
 const listeners = new Set();
 
@@ -121,6 +121,7 @@ const snapshotOf = (t) => (t.kind === 'doc' ? docSnap(t.path) : colSnap(t));
 /* ---------- قراءة ---------- */
 export const getDoc = async (ref) => docSnap(ref.path);
 export const getDocs = async (t) => colSnap(t);
+export const getDocsFromServer = getDocs;
 
 export function onSnapshot(target, cb, errCb) {
   const l = { target, cb };

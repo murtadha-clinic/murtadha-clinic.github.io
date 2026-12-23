@@ -26,8 +26,8 @@ const layout = () => {
   return doctor
     ? { rail: pick(['home', 'queue', 'patients', 'appointments', 'inquiry', 'messages', 'lab', 'accounts', 'reports', 'control']),
         tabs: ['home', 'queue', 'patients', 'appointments'], more: pick(['inquiry', 'messages', 'lab', 'accounts', 'reports', 'control']), cta: null }
-    : { rail: pick(['home', 'queue', 'appointments', 'inquiry', 'messages']),
-        tabs: ['home', 'queue', ...(ok('newPatient') ? ['newPatient'] : []), 'appointments'], more: pick(['inquiry', 'messages']), cta: ok('newPatient') ? 'newPatient' : null };
+    : { rail: pick(['home', 'queue', 'patients', 'appointments', 'inquiry', 'messages']),
+        tabs: ['home', 'queue', ...(ok('newPatient') ? ['newPatient'] : []), 'appointments'], more: pick(['patients', 'inquiry', 'messages']), cta: ok('newPatient') ? 'newPatient' : null };
 };
 
 const activeKey = () => {

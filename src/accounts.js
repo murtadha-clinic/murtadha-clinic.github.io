@@ -4,6 +4,7 @@ import {
 import { db, auth } from './firebase.js';
 import { audit } from './session.js';
 import { dateKey, addDays } from './data.js';
+import { renamed } from './ptypes.js';
 
 export const CATEGORIES = {
   materials: 'مواد', rent: 'إيجار', electricity: 'كهرباء', water: 'ماء', gas: 'غاز', fuel: 'نفط',
@@ -53,7 +54,7 @@ export async function getProceduresRange(from, to) {
   const a = new Date(...from.split('-').map((v, i) => (i === 1 ? v - 1 : +v)));
   const b = new Date(...to.split('-').map((v, i) => (i === 1 ? v - 1 : +v)), 23, 59, 59);
   const s = await getDocs(query(collection(db, 'procedures'), where('createdAt', '>=', a), where('createdAt', '<=', b)));
-  return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.deleted);
+  return s.docs.map((d) => ({ id: d.id, ...d.data(), type: renamed(d.data().type) })).filter((x) => !x.deleted);
 }
 
 /* ---------- المصاريف ---------- */

@@ -21,6 +21,7 @@ import { renderLab } from './views/labview.js';
 import { renderAccounts } from './views/accounts.js';
 import { renderReports } from './views/reports.js';
 import { runRecurring } from './accounts.js';
+import { backfillWorkLog } from './worklog.js';
 
 const root = document.getElementById('app');
 let cleanup = null;
@@ -49,7 +50,7 @@ function route(view) {
   return fn ? fn(view) : renderPlaceholder(view, name);
 }
 
-let ranRecurring = false;
+let ranRecurring = false, ranBackfill = false;
 let lastSig = '';
 // شاشات فيها إدخال جارٍ: لا تُعاد رسمها عند تغيّر الإعدادات فقط
 const STICKY = new Set(['work']);
@@ -73,6 +74,10 @@ function render() {
       if (!ranRecurring && isDoctor() && state.settings?.recurringExpenses?.length) {
         ranRecurring = true;
         runRecurring(state.settings.recurringExpenses).catch(() => {});
+      }
+      if (!ranBackfill && isDoctor() && state.settings && !state.settings.workLogReady) {
+        ranBackfill = true;
+        backfillWorkLog().catch(() => {});
       }
       const r = route(mountShell(root));
       cleanup = typeof r === 'function' ? r : null;

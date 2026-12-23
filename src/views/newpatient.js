@@ -1,8 +1,8 @@
-import { esc } from '../format.js';
+import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { can } from '../session.js';
 import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, createAppointment, addDays, todayKey, keyToDisplay } from '../data.js';
-import { avatar, compressImage, toast } from '../ui.js';
+import { avatar, compressImage, toast, knownPicker, time12 } from '../ui.js';
 import { ic } from '../icons.js';
 import { isDoctor } from '../session.js';
 import { go as goTo } from '../nav.js';
@@ -31,6 +31,7 @@ export function renderNewPatient(root) {
       <div id="dups"></div>
       <label class="f">العنوان / المنطقة<input name="area" list="areas" required></label>
       <datalist id="areas"></datalist>
+      <label class="f">أقرب نقطة دالة<input name="landmark" autocomplete="off"></label>
       <div class="f">الجنس
         <div class="seg"><label><input type="radio" name="gender" value="ذكر" required><span>ذكر</span></label>
         <label><input type="radio" name="gender" value="أنثى"><span>أنثى</span></label></div></div>
@@ -44,6 +45,8 @@ export function renderNewPatient(root) {
       </div>
       <label class="row"><div class="t">يريد إعطاء رقمه للطبيب فقط<small>اترك الأرقام فارغة، والطبيب يسجّله بنفسه بملف المريض</small></div>
         <span class="switch"><input type="checkbox" name="phonePrivate"><span></span></span></label>
+      <div class="f" style="margin-top:14px">أشخاص معروفون لدينا (مراجعون سابقون)
+        <div class="muted" style="margin:2px 0 6px">نتواصل معهم إذا حدث شيء، خصوصاً إذا لا يملك المريض رقم هاتف.</div><div id="known"></div></div>
       <label class="f">الشكوى المبدئية (ما يقوله المراجع)<input name="complaint"></label>
     </div>
     <div class="card"><h2>هل يعاني من:</h2>
@@ -58,7 +61,7 @@ export function renderNewPatient(root) {
     <div class="card" id="apptbox" hidden><h2>${ic('calendar', 20)}حجز موعد</h2>
       <div class="muted" style="margin-bottom:10px">لن يدخل الدور الآن. حدد يوم وساعة مراجعته.</div>
       <div class="grid2"><label class="f">التاريخ (يوم/شهر/سنة)<input name="adate" dir="ltr" inputmode="numeric" value="${keyToDisplay(addDays(todayKey(), 1))}"></label>
-      <label class="f">الساعة<input name="atime" type="time" dir="ltr" value="10:00"></label></div>
+      <div class="f">الساعة<input name="atime" type="hidden" value="10:00"></div></div>
     </div>
     <div class="error" id="err"></div>
     <button class="btn block" id="go">حفظ</button>
@@ -66,6 +69,8 @@ export function renderNewPatient(root) {
 
   const f = root.querySelector('#f');
   const F = (n) => f.querySelector(`[name=${n}]`);
+  const known = knownPicker(root.querySelector('#known'));
+  time12(F('atime'));
   const apptBox = root.querySelector('#apptbox');
   const syncAppt = () => { apptBox.hidden = F('queue').checked || !can('createAppointment'); };
   F('queue').addEventListener('change', syncAppt); syncAppt();
@@ -101,7 +106,7 @@ export function renderNewPatient(root) {
       if (!birthDate) return (err.textContent = 'تاريخ الميلاد غير صحيح. اكتبه هكذا: 25/11/1990');
       birthYear = +birthDate.slice(0, 4);
     } else if (F('age').value) birthYear = new Date().getFullYear() - Number(F('age').value);
-    if (!F('phonePrivate').checked && !F('whatsapp').value.trim() && !F('phone').value.trim()) return (err.textContent = 'أدخل رقم الواتساب أو رقم الاتصال.');
+    if (!F('phonePrivate').checked && !F('whatsapp').value.trim() && !F('phone').value.trim() && !known.get().length) return (err.textContent = 'أدخل رقم الواتساب أو رقم الاتصال، أو اختر شخصاً معروفاً لدينا.');
     let apptDate = null;
     if (!apptBox.hidden) {
       apptDate = parseDisplayDate(F('adate').value);
@@ -113,7 +118,7 @@ export function renderNewPatient(root) {
       const conds = [...f.querySelectorAll('input[name=cond]:checked')].map((c) => c.value);
       const inf = [...f.querySelectorAll('input[name=inf]:checked')].map((c) => c.value);
       const p = await createPatient({
-        name: F('name').value.trim(), area: F('area').value.trim(), gender: (f.querySelector('input[name=gender]:checked')?.value || ''),
+        name: F('name').value.trim(), area: F('area').value.trim(), landmark: F('landmark').value.trim(), known: known.get(), gender: (f.querySelector('input[name=gender]:checked')?.value || ''),
         birthDate, birthYear, whatsapp: F('whatsapp').value.trim(), phone: F('phone').value.trim(),
         phonePrivate: F('phonePrivate').checked,
         chiefComplaint: F('complaint').value.trim(), photoUrl,
@@ -121,9 +126,9 @@ export function renderNewPatient(root) {
       }, conds.length || inf.length ? { conditions: conds, infectious: inf } : null);
       if (F('queue').checked) await addToQueue(p, 'new');
       if (apptDate) await createAppointment({ patientId: p.id, patientName: p.name, phone: p.whatsapp || p.phone || '', date: apptDate, time: F('atime').value, type: 'confirmed', recurrence: null, note: '' });
-      toast(apptDate ? `تم الحفظ — رقم الملف ${p.fileNo}، وموعده ${keyToDisplay(apptDate)} الساعة ${F('atime').value}` : `تم الحفظ — رقم الملف ${p.fileNo}`, 4500);
+      toast(apptDate ? `تم الحفظ — رقم الملف ${p.fileNo}، وموعده ${keyToDisplay(apptDate)} الساعة ${fmt12(F('atime').value)}` : `تم الحفظ — رقم الملف ${p.fileNo}`, 4500);
       goTo(isDoctor() ? 'patient/' + p.id : F('queue').checked ? 'queue' : apptDate ? 'appointments' : '');
     } catch (ex) { err.textContent = 'تعذر الحفظ: ' + (ex.message || ex.code); btn.disabled = false; }
   };
-  return un;
+  return () => { un(); known.un(); };
 }

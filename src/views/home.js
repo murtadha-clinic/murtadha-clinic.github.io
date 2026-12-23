@@ -1,4 +1,4 @@
-import { esc, fmtMoney } from '../format.js';
+import { esc, fmtMoney, fmt12 } from '../format.js';
 import { ic } from '../icons.js';
 import { go } from '../nav.js';
 import { state, isDoctor, can } from '../session.js';
@@ -6,9 +6,10 @@ import { watchQueue, decideQueue, getFinance, getPrivatePhone, watchDoctorRemind
 import { sendReminder } from './messages.js';
 import { toast, avatar, logoMark } from '../ui.js';
 
-// الاستقبال: خمس بطاقات. تظهر حسب الصلاحيات.
+// بطاقات الاستقبال. تظهر حسب الصلاحيات.
 const RECEPTION_TILES = [
   { id: 'new-patient', icon: 'userPlus', title: 'مريض جديد', sub: 'تسجيل ملف وإضافته للدور', perm: 'newPatients' },
+  { id: 'patients', icon: 'users', title: 'المرضى', sub: 'بحث، وما عُمل للمريض سابقاً' },
   { id: 'appointments', icon: 'calendar', title: 'المواعيد', sub: 'حجز ومراجعة المواعيد' },
   { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون', perm: 'inquiry' },
   { id: 'queue', icon: 'queue', title: 'الجدول (الدور)', sub: 'المنتظرون حسب الأسبقية' },
@@ -99,7 +100,7 @@ export function renderHome(root) {
       <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('') + list.map((a, i) => `<div class="row">
       ${avatar({ name: a.patientName }, 42)}
       <div class="t">ذكّر <b>${esc(a.patientName)}</b> بموعده
-        <small>${keyToDisplay(a.date)} الساعة ${esc(a.time)} · ${phones[i] ? `<bdi dir="ltr">${esc(phones[i])}</bdi>` : 'لا يوجد رقم مسجّل'}</small></div>
+        <small>${keyToDisplay(a.date)} الساعة ${esc(fmt12(a.time))} · ${phones[i] ? `<bdi dir="ltr">${esc(phones[i])}</bdi>` : 'لا يوجد رقم مسجّل'}</small></div>
       <div class="acts">${phones[i] ? `<button class="btn green" data-rem="${i}">واتساب</button>` : `<button class="btn ghost" data-go="patient/${a.patientId}">فتح الملف</button>`}
       <button class="btn ghost" data-told="${i}">بلّغته</button></div></div>`).join('');
     box.querySelectorAll('[data-rem]').forEach((b) => (b.onclick = () => sendReminder(list[b.dataset.rem], phones[b.dataset.rem])));

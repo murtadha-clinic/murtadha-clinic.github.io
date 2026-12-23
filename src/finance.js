@@ -4,14 +4,15 @@ import {
 import { db, auth } from './firebase.js';
 import { audit, state } from './session.js';
 import { todayKey, addDays } from './data.js';
+import { renamed } from './ptypes.js';
 
 const R = (n) => Math.round(Number(n) || 0);
 const finRef = (pid) => doc(db, 'patients', pid, 'finance', 'balance');
 
 /* ---------- الإجراءات (شغل الأسنان) ---------- */
-export async function addProcedure({ patientId, teeth, type, notes, agreedCost }) {
+export async function addProcedure({ patientId, teeth, type, notes, complication, agreedCost }) {
   const ref = await addDoc(collection(db, 'procedures'), {
-    patientId, teeth, type, notes: notes || '', agreedCost: R(agreedCost), charged: 0, paid: 0,
+    patientId, teeth, type, notes: notes || '', complication: complication || '', agreedCost: R(agreedCost), charged: 0, paid: 0,
     status: 'planned', createdAt: serverTimestamp(), createdBy: auth.currentUser.uid,
   });
   await audit('create', 'procedures', ref.id);
@@ -20,7 +21,7 @@ export async function addProcedure({ patientId, teeth, type, notes, agreedCost }
 
 export function watchProcedures(patientId, fn) {
   return onSnapshot(query(collection(db, 'procedures'), where('patientId', '==', patientId)), (s) => {
-    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds ?? 9e9) - (a.createdAt?.seconds ?? 9e9)));
+    fn(s.docs.map((d) => ({ id: d.id, ...d.data(), type: renamed(d.data().type) })).sort((a, b) => (b.createdAt?.seconds ?? 9e9) - (a.createdAt?.seconds ?? 9e9)));
   }, () => fn([]));
 }
 
@@ -73,7 +74,7 @@ export async function changeCost(procId, newCost, installments = null) {
 }
 
 // تعديل عمل مسجّل (النوع، الأسنان، الملاحظات، الكلفة، الحالة). الدين يُعاد حسابه تلقائياً.
-export async function updateProcedure(procId, { type, notes, teeth, agreedCost, status }) {
+export async function updateProcedure(procId, { type, notes, complication, teeth, agreedCost, status }) {
   await runTransaction(db, async (tx) => {
     const pr = doc(db, 'procedures', procId);
     const p = await tx.get(pr);
@@ -81,7 +82,7 @@ export async function updateProcedure(procId, { type, notes, teeth, agreedCost, 
     const f = await tx.get(finRef(d.patientId));
     const cost = R(agreedCost), st = status || d.status;
     const wantCharged = st === 'planned' ? 0 : cost;
-    const patch = { type, notes: notes || '', teeth, agreedCost: cost, status: st, charged: wantCharged, editedAt: serverTimestamp() };
+    const patch = { type, notes: notes || '', complication: complication || '', teeth, agreedCost: cost, status: st, charged: wantCharged, editedAt: serverTimestamp() };
     if (cost !== d.agreedCost) patch.costHistory = [...(d.costHistory || []), { from: d.agreedCost, to: cost, at: new Date().toISOString() }];
     if (st === 'planned') { patch.startedAt = null; patch.finishedAt = null; }
     else if (st === 'started') { patch.startedAt = d.startedAt || serverTimestamp(); patch.finishedAt = null; }

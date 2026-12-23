@@ -1,5 +1,5 @@
 import { esc } from './format.js';
-import { searchPatients, watchPatients, addToQueue, isInQueueToday, getFinance } from './data.js';
+import { searchPatients, watchPatients, getPatients, addToQueue, isInQueueToday, getFinance } from './data.js';
 import { fmtMoney } from './format.js';
 import { can, isDoctor } from './session.js';
 
@@ -53,7 +53,7 @@ export function compressImage(file, max = 256, quality = 0.7) {
 }
 
 // بحث عن مريض: يعرض الاسم والرقم فقط (بدون حسابات)
-export function patientPicker(container, onPick, { placeholder = 'ابحث بالاسم أو الهاتف أو رقم الملف' } = {}) {
+export function patientPicker(container, onPick, { placeholder = 'ابحث بالاسم أو الهاتف أو رقم الملف', focus = true } = {}) {
   container.innerHTML = `<input class="search" placeholder="${esc(placeholder)}" autocomplete="off"><div class="results"></div>`;
   const input = container.querySelector('input');
   const out = container.querySelector('.results');
@@ -67,8 +67,45 @@ export function patientPicker(container, onPick, { placeholder = 'ابحث با�
   };
   input.oninput = draw;
   const un = watchPatients(draw);
-  setTimeout(() => input.focus(), 50);
+  if (focus) setTimeout(() => input.focus(), 50);
   return un;
+}
+
+// «أشخاص معروفون لدينا»: اختيار مراجعين مسجّلين نتواصل معهم بدل المريض. تُحفظ أرقام ملفاتهم فقط فيبقى الهاتف محدّثاً
+export function knownPicker(box, ids = [], selfId = null) {
+  let sel = [...ids];
+  box.innerHTML = '<div class="chips"></div><div></div>';
+  const [chips, pk] = box.children;
+  const draw = () => {
+    chips.innerHTML = sel.map((id) => `<button type="button" class="chip-add" data-id="${esc(id)}" aria-label="إزالة">${esc(getPatients().find((p) => p.id === id)?.name || 'ملف ' + id)} ${ic('x', 15)}</button>`).join('');
+    chips.style.marginBottom = sel.length ? '8px' : '0';
+    chips.querySelectorAll('button').forEach((b) => (b.onclick = () => { sel = sel.filter((x) => x !== b.dataset.id); draw(); }));
+  };
+  const un = patientPicker(pk, (p) => {
+    if (p.id !== selfId && !sel.includes(p.id)) sel.push(p.id);
+    pk.querySelector('input').value = ''; pk.querySelector('.results').innerHTML = '';
+    draw();
+  }, { placeholder: 'ابحث عن مراجع سابق وأضفه', focus: false });
+  pk.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); }); // لا يحفظ الاستمارة
+  draw();
+  return { get: () => sel, un };
+}
+
+// حقل وقت 12 ساعة: حقل type="time" يتبع لغة الجهاز وقد يظهر 24. القيمة تبقى بالحقل المخفي "HH:MM"
+// shortcut: الدقائق بخطوة 5، تُصغَّر إذا احتاجت العيادة أدق
+export function time12(inp) {
+  const [h, m] = inp.value.split(':').map(Number);
+  const opts = (list, cur) => list.map(([v, t]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`).join('');
+  const w = document.createElement('div');
+  w.className = 'time12'; w.dir = 'ltr';
+  w.innerHTML = `<select aria-label="الساعة">${opts(Array.from({ length: 12 }, (_, i) => [i + 1, i + 1]), h % 12 || 12)}</select>
+    <select aria-label="الدقيقة">${opts(Array.from({ length: 12 }, (_, i) => [i * 5, String(i * 5).padStart(2, '0')]), m)}</select>
+    <select aria-label="صباحاً أو مساءً">${opts([[0, 'ص'], [12, 'م']], h < 12 ? 0 : 12)}</select>`;
+  w.onchange = () => {
+    const [a, b, c] = [...w.children].map((s) => Number(s.value));
+    inp.value = `${String((a % 12) + c).padStart(2, '0')}:${String(b).padStart(2, '0')}`;
+  };
+  inp.after(w);
 }
 
 // إضافة مراجع للدور مع معالجة الدين: «استشر الطبيب» ترسل طلب موافقة
