@@ -79,7 +79,7 @@ export function openConsent({ patient, procedures, onSigned }) {
     const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
     cv.onpointerdown = (e) => { drawing = true; cv.setPointerCapture(e.pointerId); g.beginPath(); g.moveTo(...pos(e)); };
     cv.onpointermove = (e) => { if (!drawing) return; g.lineTo(...pos(e)); g.stroke(); signed = true; };
-    cv.onpointerup = () => (drawing = false);
+    cv.onpointerup = () => { drawing = false; cv.dispatchEvent(new Event('input', { bubbles: true })); }; // التوقيع إدخال: لا تغلقه ضغطة خارج النافذة
     el.querySelector('#clr').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); signed = false; };
     el.querySelector('#ok').onclick = async () => {
       if (!signed) return (el.querySelector('#err').textContent = 'يرجى توقيع المريض أولاً.');

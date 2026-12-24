@@ -1,13 +1,12 @@
-import { esc, fmtMoney } from '../format.js';
+import { esc, fmtMoney, errText } from '../format.js';
 import { ic } from '../icons.js';
 import { go, currentPath } from '../nav.js';
-import { confirmDlg } from '../ui.js';
 import { isDoctor } from '../session.js';
 import { todayKey, keyToDisplay } from '../data.js';
 import { CATEGORIES, rangeFor, shiftAnchor, getPaymentsRange, getExpensesRange, getLabRange, addExpense, deleteExpense } from '../accounts.js';
 import { STAGES } from '../lab.js';
 import { getPatients, watchPatients } from '../data.js';
-import { modal, toast } from '../ui.js';
+import { modal, toast, guard, confirmDlg } from '../ui.js';
 import { backBar } from './common.js';
 import { renderDebts } from './debts.js';
 
@@ -25,6 +24,11 @@ export function renderAccounts(root) {
   root.querySelector('#pv').onclick = () => { anchor = shiftAnchor('monthly', anchor, -1); load(); };
 
   const load = async () => {
+    const my = turn + 1;
+    try { await show(); }
+    catch (e) { if (my === turn) root.querySelector('#body').innerHTML = `<div class="card">تعذر التحميل. ${esc(errText(e))}</div>`; }
+  };
+  const show = async () => {
     const my = ++turn; // تبديل التبويب أثناء التحميل: تُهمل النتيجة القديمة
     root.querySelector('.daynav').hidden = tab === 'debts';
     const { from, to } = rangeFor('monthly', anchor);
@@ -39,7 +43,7 @@ export function renderAccounts(root) {
       const cons = pays.filter((p) => p.kind === 'consult').reduce((s, p) => s + p.amount, 0);
       box.innerHTML = `<div class="card"><div class="row"><div class="t">أعمال</div><b>${fmtMoney(work)}</b></div>
         <div class="row"><div class="t">كشفيات</div><b>${fmtMoney(cons)}</b></div>
-        <div class="row"><div class="t"><b>إجمالي الوارد</b></div><b style="color:var(--green)">${fmtMoney(work + cons)}</b></div></div>
+        <div class="row"><div class="t"><b>إجمالي الوارد</b></div><b style="color:var(--ok)">${fmtMoney(work + cons)}</b></div></div>
         <div class="card">${pays.map((p) => `<div class="row"><div class="t">${esc(names[p.patientId] || p.patientId)}
           <small>${keyToDisplay(p.date)} · ${p.kind === 'consult' ? 'كشفية' : 'عمل'} · ${p.method === 'cash' ? 'نقدي' : 'إلكتروني ' + esc(p.receiptNo)}</small></div><b>${fmtMoney(p.amount)}</b></div>`).join('') || '<div class="muted">لا توجد واردات.</div>'}</div>`;
     } else if (tab === 'expenses') {
@@ -50,22 +54,22 @@ export function renderAccounts(root) {
       ex.forEach((e) => (byCat[e.category] = (byCat[e.category] || 0) + e.amount));
       box.innerHTML = `<button class="btn block" id="add" style="margin-bottom:12px">+ إضافة مصروف</button>
         <div class="card">${Object.entries(byCat).map(([c, v]) => `<div class="row"><div class="t">${CATEGORIES[c] || c}</div><b>${fmtMoney(v)}</b></div>`).join('')}
-          <div class="row"><div class="t"><b>الإجمالي</b></div><b style="color:var(--red)">${fmtMoney(total)}</b></div></div>
+          <div class="row"><div class="t"><b>الإجمالي</b></div><b style="color:var(--bad)">${fmtMoney(total)}</b></div></div>
         <div class="card">${ex.map((e) => `<div class="row"><div class="t">${CATEGORIES[e.category] || e.category} ${e.label ? '— ' + esc(e.label) : ''}
           <small>${keyToDisplay(e.date)} ${e.auto ? '· تلقائي' : ''} ${e.note && !e.auto ? '· ' + esc(e.note) : ''}</small></div><b>${fmtMoney(e.amount)}</b>
           ${e.auto ? '' : `<button class="btn ghost" data-x="${e.id}">إلغاء</button>`}</div>`).join('') || '<div class="muted">لا توجد مصاريف.</div>'}</div>`;
-      box.querySelectorAll('[data-x]').forEach((b) => (b.onclick = async () => { if (await confirmDlg('إلغاء هذا المصروف؟')) { await deleteExpense(b.dataset.x); load(); } }));
+      box.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => guard(b, async () => { if (await confirmDlg('إلغاء هذا المصروف؟')) { await deleteExpense(b.dataset.x); load(); } })));
       box.querySelector('#add').onclick = () => modal(`<h2>مصروف جديد</h2>
         <label class="f">النوع<select id="c">${Object.entries(CATEGORIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
         <label class="f">المبلغ (د.ع)<input id="a" type="number" min="1" inputmode="numeric"></label>
         <label class="f">ملاحظة (مثال: اسم المادة)<input id="n"></label>
         <div class="error" id="err"></div><button class="btn block" id="ok">حفظ</button>`, (el, close) => {
-        el.querySelector('#ok').onclick = async () => {
+        el.querySelector('#ok').onclick = (e) => guard(e.currentTarget, async () => {
           const a = Number(el.querySelector('#a').value);
           if (!(a > 0)) return (el.querySelector('#err').textContent = 'أدخل المبلغ');
           await addExpense({ category: el.querySelector('#c').value, amount: a, date: todayKey(), note: el.querySelector('#n').value.trim() });
           toast('تمت الإضافة'); close(); load();
-        };
+        });
       });
     }
   };

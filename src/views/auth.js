@@ -1,21 +1,9 @@
-import { esc } from '../format.js';
+import { esc, errText } from '../format.js';
 import { DEMO } from '../env.js';
 import { ic } from '../icons.js';
 import { state, login, firstSetup, completeSetupForCurrentUser, logout, resetPassword } from '../session.js';
 import { auth } from '../firebase.js';
 import { toast } from '../ui.js';
-
-const AUTH_ERRORS = {
-  'auth/invalid-credential': 'الإيميل أو كلمة المرور غير صحيحة.',
-  'auth/invalid-email': 'صيغة الإيميل غير صحيحة.',
-  'auth/user-disabled': 'هذا الحساب موقوف.',
-  'auth/too-many-requests': 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.',
-  'auth/network-request-failed': 'لا يوجد اتصال بالإنترنت.',
-  'auth/weak-password': 'كلمة المرور ضعيفة (6 أحرف على الأقل).',
-  'auth/email-already-in-use': 'هذا الإيميل مستخدم مسبقاً.',
-  'permission-denied': 'لا توجد صلاحية. ربما العيادة مهيّأة مسبقاً.',
-};
-export const errText = (e) => AUTH_ERRORS[e.code] || 'حدث خطأ: ' + (e.message || e.code);
 
 export function renderLoading(root) {
   root.innerHTML = `<div class="center"><div class="muted">جارٍ التحميل…</div></div>`;

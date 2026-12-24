@@ -123,7 +123,8 @@ export const getDoc = async (ref) => docSnap(ref.path);
 export const getDocs = async (t) => colSnap(t);
 export const getDocsFromServer = getDocs;
 
-export function onSnapshot(target, cb, errCb) {
+export function onSnapshot(target, ...args) {
+  const [cb, errCb] = args.filter((x) => typeof x === 'function'); // الخيارات قبلها اختيارية
   const l = { target, cb };
   listeners.add(l);
   setTimeout(() => { if (listeners.has(l)) cb(snapshotOf(target)); }, 0);

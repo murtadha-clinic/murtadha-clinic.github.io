@@ -5,6 +5,7 @@ import { db, auth } from './firebase.js';
 import { audit } from './session.js';
 import { dateKey, addDays } from './data.js';
 import { renamed } from './ptypes.js';
+import { livePayments } from './finance.js';
 
 export const CATEGORIES = {
   materials: 'مواد', rent: 'إيجار', electricity: 'كهرباء', water: 'ماء', gas: 'غاز', fuel: 'نفط',
@@ -36,7 +37,7 @@ async function inRange(col, field, from, to) {
   const s = await getDocs(query(collection(db, col), where(field, '>=', from), where(field, '<=', to)));
   return s.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
-export const getPaymentsRange = (f, t) => inRange('payments', 'date', f, t);
+export const getPaymentsRange = async (f, t) => livePayments(await inRange('payments', 'date', f, t));
 export const getExpensesRange = (f, t) => inRange('expenses', 'date', f, t);
 export const getAppointmentsRange = (f, t) => inRange('appointments', 'date', f, t);
 export const getQueueRange = (f, t) => inRange('queue', 'date', f, t);

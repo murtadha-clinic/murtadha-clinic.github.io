@@ -1,11 +1,10 @@
-import { esc, fmtMoney } from '../format.js';
+import { esc, fmtMoney, parseMoney } from '../format.js';
 import { go } from '../nav.js';
 import { ic } from '../icons.js';
-import { confirmDlg, promptDlg } from '../ui.js';
 import { isDoctor } from '../session.js';
 import { todayKey, keyToDisplay, parseDisplayDate, watchPatients } from '../data.js';
 import { watchLabOrders, createLabOrder, setStage, clearStage, updateLabOrder, STAGES, LAB_TYPES, stageOf } from '../lab.js';
-import { modal, patientPicker, toast } from '../ui.js';
+import { modal, patientPicker, toast, guard, confirmDlg, promptDlg } from '../ui.js';
 import { backBar } from './common.js';
 
 const daysBetween = (k) => Math.floor((new Date(todayKey()) - new Date(k)) / 86400000);
@@ -14,7 +13,7 @@ const LABELS = ['لم تُرسل', 'عند المختبر', 'جاهز للتلب
 
 export function renderLab(root) {
   if (!isDoctor()) { go(''); return; }
-  let orders = [], filter = 'open';
+  let orders = [], filter = 'open', staged = 0;
   root.innerHTML = backBar('المختبر', '<button class="btn" id="add">+ إضافة عمل</button>') + `<div class="page">
     <div class="seg" style="margin-bottom:12px">${[['open', 'قيد التنفيذ'], ['late', 'متأخر'], ['done', 'مُلبَّس']].map(([v, t]) =>
       `<label><input type="radio" name="f" value="${v}" ${v === filter ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
@@ -38,28 +37,27 @@ export function renderLab(root) {
         ${s < 3 ? `<button class="btn block" data-next="${o.id}" style="margin-top:8px">تسجيل: ${STAGES[s][1]}</button>` : `<div class="muted" style="margin-top:6px">ركّبنا له قبل ${daysBetween(o.stages.fittedAt)} يوم</div>`}
         <button class="btn ghost block" style="margin-top:8px" data-cost="${o.id}">تعديل الكلفة/المختبر</button></div>`;
     }).join('') : '<div class="card muted">لا توجد أعمال.</div>');
-    box.querySelectorAll('[data-next]').forEach((b) => (b.onclick = async () => {
+    box.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => guard(b, async () => {
+      if (Date.now() - staged < 1000) return; // ضغطة مزدوجة: الزر صار للمرحلة التالية
+      staged = Date.now();
       const o = orders.find((x) => x.id === b.dataset.next);
       await setStage(o.id, STAGES[stageOf(o)][0]); toast('تم التسجيل');
-    }));
-    box.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = async () => {
+    })));
+    box.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => guard(b, async () => {
       const [id, k] = b.dataset.edit.split('|');
-      const v = await promptDlg('التاريخ (يوم/شهر/سنة):', keyToDisplay(orders.find((x) => x.id === id).stages[k]));
-      if (!v) return;
-      const key = parseDisplayDate(v);
-      if (!key) return toast('تاريخ غير صحيح');
-      await setStage(id, k, key);
-    }));
-    box.querySelectorAll('[data-clr]').forEach((b) => (b.onclick = async () => {
+      const key = await promptDlg('التاريخ (يوم/شهر/سنة):', keyToDisplay(orders.find((x) => x.id === id).stages[k]), parseDisplayDate, 'التاريخ غير صحيح. اكتبه هكذا: 25/11/2026');
+      if (key) await setStage(id, k, key);
+    })));
+    box.querySelectorAll('[data-clr]').forEach((b) => (b.onclick = () => guard(b, async () => {
       const [id, k] = b.dataset.clr.split('|');
       if (await confirmDlg('مسح هذه المرحلة؟')) await clearStage(id, k);
-    }));
-    box.querySelectorAll('[data-cost]').forEach((b) => (b.onclick = async () => {
+    })));
+    box.querySelectorAll('[data-cost]').forEach((b) => (b.onclick = () => guard(b, async () => {
       const o = orders.find((x) => x.id === b.dataset.cost);
       const lab = await promptDlg('اسم المختبر:', o.labName || ''); if (lab === null) return;
-      const cost = await promptDlg('كلفة المختبر (د.ع):', String(o.cost || 0)); if (cost === null) return;
-      await updateLabOrder(o.id, { labName: lab.trim(), cost: Math.round(Number(cost) || 0) });
-    }));
+      const cost = await promptDlg('كلفة المختبر (د.ع):', String(o.cost || 0), parseMoney, 'اكتب المبلغ بالأرقام فقط، مثل 25000'); if (cost === null) return;
+      await updateLabOrder(o.id, { labName: lab.trim(), cost });
+    })));
   };
   const u1 = watchLabOrders((l) => { orders = l; draw(); });
   const u2 = watchPatients(() => {});
@@ -74,12 +72,12 @@ export function renderLab(root) {
       <label class="f">ملاحظات<input id="nt"></label>
       <div class="error" id="err"></div><button class="btn block" id="ok">حفظ</button>`, (el, close) => {
       patientPicker(el.querySelector('#pk'), (p) => { picked = p; el.querySelector('#sel').textContent = `تم اختيار ${p.name} — ملف ${p.fileNo}`; el.querySelector('#pk .results').innerHTML = ''; });
-      el.querySelector('#ok').onclick = async () => {
+      el.querySelector('#ok').onclick = (e) => guard(e.currentTarget, async () => {
         const wt = el.querySelector('#wt').value.trim();
         if (!picked || !wt) return (el.querySelector('#err').textContent = 'اختر المريض واكتب نوع العمل.');
         await createLabOrder({ patientId: picked.id, patientName: picked.name, workType: wt, labName: el.querySelector('#ln').value.trim(), cost: el.querySelector('#cs').value, notes: el.querySelector('#nt').value.trim() });
         toast('تمت الإضافة'); close();
-      };
+      });
     });
   };
   return () => { u1(); u2(); };

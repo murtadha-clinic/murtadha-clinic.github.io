@@ -3,7 +3,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from './firebase.js';
 import { audit, state } from './session.js';
-import { todayKey, addDays } from './data.js';
+import { todayKey, addDays, getFinance } from './data.js';
 import { renamed } from './ptypes.js';
 
 const R = (n) => Math.round(Number(n) || 0);
@@ -130,7 +130,44 @@ export const splitInstallments = (total, count, startKey = todayKey()) => {
   }));
 };
 
-/* ---------- الدفعات (لا تُحذف ولا تُعدّل) ---------- */
+// المتبقي على كل عمل. «تسديد» العام ينقص الدين ولا يُكتب على عمل معيّن (الاستقبال لا يصل للأعمال)،
+// فنوزّع هنا ما سُدّد بهذه الطريقة على الأعمال، الأقدم أولاً. procs: الأحدث أولاً
+export function leftByProc(procs, balance) {
+  const due = procs.filter((x) => !x.deleted).reverse().map((x) => [x.id, Math.max(0, (x.charged || 0) - (x.paid || 0))]);
+  let covered = balance == null ? 0 : Math.max(0, due.reduce((s, [, d]) => s + d, 0) - Math.max(0, balance));
+  return Object.fromEntries(due.map(([id, d]) => { const c = Math.min(covered, d); covered -= c; return [id, d - c]; }));
+}
+
+// ما دُفع عن العمل، ومعه حصته من التسديد العام
+export const paidOf = (x, left) => Math.max(x.paid || 0, left == null ? 0 : (x.charged || 0) - left);
+
+/* ---------- الدفعات (لا تُحذف ولا تُعدّل، والغلط يُلغى بقيد عكسي) ---------- */
+// بلا الدفعات الملغاة ولا قيود إلغائها
+export const livePayments = (list) => {
+  const gone = new Set(list.map((p) => p.reverses).filter(Boolean));
+  return list.filter((p) => !p.reverses && !gone.has(p.id));
+};
+
+export async function reversePayment(p) {
+  const rev = doc(db, 'payments', 'rev-' + p.id);
+  // p.visits: الكشفيات التي نزل دينها بهذه الدفعة
+  const visits = p.kind === 'consult' ? Object.entries(p.visits || { [visitId(p.patientId, p.date)]: 0 }) : [];
+  const back = p.kind === 'consult' ? visits.reduce((s, [, n]) => s + n, 0) : p.amount;
+  await runTransaction(db, async (tx) => {
+    if ((await tx.get(rev)).exists()) throw new Error('هذه الدفعة ملغاة مسبقاً');
+    const f = await tx.get(finRef(p.patientId));
+    const pr = p.procedureId ? await tx.get(doc(db, 'procedures', p.procedureId)) : null;
+    const vs = await Promise.all(visits.map(([id]) => tx.get(doc(db, 'visits', id))));
+    if (back) await adjustBalance(tx, p.patientId, f, back);
+    if (pr?.exists()) tx.update(doc(db, 'procedures', p.procedureId), { paid: (pr.data().paid || 0) - p.amount });
+    vs.forEach((v, i) => { if (v.exists()) tx.update(doc(db, 'visits', visits[i][0]), { consultPaid: false, consultDebt: (v.data().consultDebt || 0) + visits[i][1] }); });
+    // بتاريخ الدفعة نفسها حتى يتصحح وارد ذلك اليوم
+    tx.set(rev, { patientId: p.patientId, procedureId: p.procedureId || null, amount: -p.amount, method: p.method, receiptNo: '', kind: p.kind,
+      date: p.date, reverses: p.id, recordedBy: auth.currentUser.uid, createdAt: serverTimestamp() });
+  });
+  await audit('reversePayment', 'payments', p.id, p.amount, null);
+}
+
 export async function recordPayment({ patientId, procedureId = null, amount, method = 'cash', receiptNo = '', kind = 'work' }) {
   const amt = R(amount);
   if (!(amt > 0)) throw new Error('المبلغ غير صحيح');
@@ -160,7 +197,7 @@ export function watchPayments(patientId, fn) {
 // تاريخ آخر دفعة ('' إذا لم يدفع)
 export async function lastPaymentDate(pid) {
   const s = await getDocs(query(collection(db, 'payments'), where('patientId', '==', pid)));
-  return s.docs.reduce((m, d) => (d.data().date > m ? d.data().date : m), '');
+  return livePayments(s.docs.map((d) => ({ id: d.id, ...d.data() }))).reduce((m, p) => (p.date > m ? p.date : m), '');
 }
 
 /* ---------- الكشفية: زيارة اليوم ---------- */
@@ -170,23 +207,17 @@ export function watchVisit(pid, fn) {
 }
 export const consultFee = () => Number(state.settings?.consultFee) || 5000;
 
-// الكشفية: إذا كانت مسجَّلة ديناً (لم تُدفع بالزيارة) يُنزَّل الدين عند تسديدها
-export async function recordConsult(pid, amount, method = 'cash', receiptNo = '') {
-  const amt = R(amount);
-  if (!(amt > 0)) throw new Error('المبلغ غير صحيح');
-  if (method === 'electronic' && !String(receiptNo).trim()) throw new Error('أدخل رقم الوصل للدفع الإلكتروني');
-  const payRef = doc(collection(db, 'payments'));
-  const vRef = doc(db, 'visits', visitId(pid));
-  await runTransaction(db, async (tx) => {
-    const v = await tx.get(vRef);
-    const f = await tx.get(finRef(pid));
-    const debt = v.exists() && v.data().consultDebt ? v.data().consultDebt : 0;
-    if (debt) await adjustBalance(tx, pid, f, -Math.min(debt, amt));
-    tx.set(payRef, { patientId: pid, procedureId: null, amount: amt, method, receiptNo: String(receiptNo || ''), kind: 'consult',
-      date: todayKey(), recordedBy: auth.currentUser.uid, createdAt: serverTimestamp() });
-    tx.set(vRef, { patientId: pid, date: todayKey(), consultPaid: true, consultAmount: amt, consultDebt: 0 }, { merge: true });
-  });
-  await audit('payment', 'payments', payRef.id, null, amt);
+// أي كشفية تُسدَّد؟ زيارة اليوم إذا حضر ولم يدفعها، وإلا الكشفيات السابقة المسجَّلة ديناً (الأقدم أولاً)
+export async function consultDue(pid) {
+  const mine = (c) => getDocs(query(collection(db, c), where('patientId', '==', pid)));
+  const [vs, qs, fin] = await Promise.all([mine('visits'), mine('queue'), getFinance(pid)]);
+  const all = vs.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const today = all.find((v) => v.id === visitId(pid));
+  const here = qs.docs.some((d) => d.data().date === todayKey() && ['waiting', 'in', 'done'].includes(d.data().status));
+  const old = all.filter((v) => v.id !== visitId(pid) && v.consultDebt > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const useOld = old.length > 0 && fin?.balance > 0 && !today?.consultDebt && (today?.consultPaid || !here);
+  return useOld ? { old: true, ids: old.map((v) => v.id), debt: old.reduce((s, v) => s + v.consultDebt, 0) }
+    : { old: false, ids: [visitId(pid)], debt: today?.consultDebt || 0 };
 }
 
 // عند انتهاء الزيارة: كشفية غير مسددة تنزل بالدين (والتنبيه الأحمر يبقى)
@@ -203,13 +234,37 @@ export async function chargeUnpaidConsult(pid) {
   await audit('consultDebt', 'visits', visitId(pid), null, fee);
 }
 
-// المبلغ الكلي الذي دفعه المريض يُقسَّم: كشفية + شغل
+// المبلغ الكلي الذي دفعه المريض يُقسَّم: كشفية + شغل، بمعاملة واحدة (الكل أو لا شيء).
+// الكشفية المسجَّلة ديناً ينزل دينها عند تسديدها. ترجع consultDue التي سُدّدت
 export async function receivePayment({ patientId, total, consult = 0, method = 'cash', receiptNo = '' }) {
-  const t = R(total), c = R(consult);
+  const t = R(total), c = R(consult), w = t - c;
   if (!(t > 0)) throw new Error('أدخل المبلغ');
   if (c > t) throw new Error('الكشفية أكبر من المبلغ المدفوع');
-  if (c > 0) await recordConsult(patientId, c, method, receiptNo);
-  if (t - c > 0) await recordPayment({ patientId, amount: t - c, method, receiptNo });
+  if (method === 'electronic' && !String(receiptNo).trim()) throw new Error('أدخل رقم الوصل للدفع الإلكتروني');
+  const due = c > 0 ? await consultDue(patientId) : null;
+  const ref = { consult: doc(collection(db, 'payments')), work: doc(collection(db, 'payments')) };
+  await runTransaction(db, async (tx) => {
+    const f = await tx.get(finRef(patientId));
+    const vs = due ? await Promise.all(due.ids.map((id) => tx.get(doc(db, 'visits', id)))) : [];
+    let rest = Math.min(c, Math.max(0, f.exists() ? f.data().balance : 0));
+    const visits = {};
+    vs.forEach((v, i) => {
+      const debt = v.exists() ? v.data().consultDebt || 0 : 0, used = Math.min(debt, rest);
+      rest -= used;
+      if (!due.old) tx.set(doc(db, 'visits', due.ids[i]), { patientId, date: todayKey(), consultPaid: true, consultAmount: c, consultDebt: 0 }, { merge: true });
+      else if (used) tx.update(doc(db, 'visits', due.ids[i]), { consultPaid: used === debt, consultDebt: debt - used });
+      if (used || !due.old) visits[due.ids[i]] = used;
+    });
+    const off = w + Object.values(visits).reduce((s, n) => s + n, 0);
+    if (off) await adjustBalance(tx, patientId, f, -off);
+    const pay = (kind, amount, extra) => tx.set(ref[kind], { patientId, procedureId: null, amount, method, receiptNo: String(receiptNo || ''), kind, ...extra,
+      date: todayKey(), recordedBy: auth.currentUser.uid, createdAt: serverTimestamp() });
+    if (c > 0) pay('consult', c, { visits });
+    if (w > 0) pay('work', w);
+  });
+  if (c > 0) await audit('payment', 'payments', ref.consult.id, null, c);
+  if (w > 0) await audit('payment', 'payments', ref.work.id, null, w);
+  return due;
 }
 export async function setPendingWork(pid, text) {
   await updateDoc(doc(db, 'patients', pid), { pendingWork: text });

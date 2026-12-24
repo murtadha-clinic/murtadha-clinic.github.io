@@ -2,7 +2,7 @@
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from './firebase.js';
 import { state, audit } from './session.js';
-import { modal, promptDlg, confirmDlg, toast } from './ui.js';
+import { modal, promptDlg, confirmDlg, toast, guard } from './ui.js';
 import { esc, fmtMoney } from './format.js';
 import { ic } from './icons.js';
 
@@ -63,9 +63,8 @@ export function openTypeEditor(type = null) {
         <span class="switch"><input type="checkbox" id="tl" ${type?.lab ? 'checked' : ''}><span></span></span></label>
       <div class="error" id="err"></div>
       <button class="btn block" id="ok">حفظ</button>`, (el, close) => {
-      const done = (v) => { close(); resolve(v); };
-      el.parentElement.addEventListener('click', (e) => { if (e.target === el.parentElement) resolve(null); });
-      el.querySelector('#ok').onclick = async () => {
+      const ok = el.querySelector('#ok');
+      ok.onclick = () => guard(ok, async () => {
         const name = el.querySelector('#tn').value.trim();
         if (!name) return (el.querySelector('#err').textContent = 'اكتب اسم العمل.');
         const list = getTypes();
@@ -73,9 +72,9 @@ export function openTypeEditor(type = null) {
         const entry = { id: type?.id || 't' + Date.now().toString(36), name, price: Math.round(Number(el.querySelector('#tp').value) || 0), lab: el.querySelector('#tl').checked };
         await save(type ? list.map((t) => (t.id === type.id ? entry : t)) : [...list, entry]);
         toast(type ? 'تم تعديل النوع' : 'أُضيف النوع');
-        done(entry);
-      };
-    });
+        resolve(entry); close();
+      });
+    }, () => resolve(null));
   });
 }
 

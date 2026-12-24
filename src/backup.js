@@ -53,7 +53,8 @@ export async function importAll(json, { onProgress } = {}) {
   let ok = 0, skipped = 0;
   for (let i = 0; i < json.docs.length; i++) {
     const { path, data } = json.docs[i];
-    try { await setDoc(doc(db, ...path.split('/')), dec(data)); ok++; } catch { skipped++; }
+    try { await setDoc(doc(db, ...path.split('/')), dec(data)); ok++; }
+    catch (e) { if (e.code !== 'permission-denied') throw e; skipped++; }
     if (i % 25 === 0) onProgress?.(i, json.docs.length);
   }
   await audit('restore', 'system', 'import', null, { ok, skipped });

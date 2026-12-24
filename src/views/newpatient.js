@@ -2,7 +2,7 @@ import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { can } from '../session.js';
 import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, likelyDuplicates, createAppointment, addDays, todayKey, keyToDisplay } from '../data.js';
-import { avatar, compressImage, confirmDlg, toast, knownPicker, time12 } from '../ui.js';
+import { avatar, compressImage, confirmDlg, toast, toastErr, guard, knownPicker, time12 } from '../ui.js';
 import { ic } from '../icons.js';
 import { isDoctor } from '../session.js';
 import { go as goTo } from '../nav.js';
@@ -33,7 +33,7 @@ export function renderNewPatient(root) {
       <datalist id="areas"></datalist>
       <label class="f">أقرب نقطة دالة<input name="landmark" autocomplete="off"></label>
       <div class="f">الجنس
-        <div class="seg"><label><input type="radio" name="gender" value="ذكر" required><span>ذكر</span></label>
+        <div class="seg"><label><input type="radio" name="gender" value="ذكر"><span>ذكر</span></label>
         <label><input type="radio" name="gender" value="أنثى"><span>أنثى</span></label></div></div>
       <div class="grid2">
         <label class="f">تاريخ الميلاد (يوم/شهر/سنة)<input name="birth" dir="ltr" inputmode="numeric" placeholder="25/11/1990"></label>
@@ -57,7 +57,7 @@ export function renderNewPatient(root) {
       <div class="chips">${INFECTIOUS.map((c) => `<label class="chip"><input type="checkbox" name="inf" value="${c}"><span>${c}</span></label>`).join('')}</div>
     </div>
     <div class="card"><div class="row"><div class="t">إضافته للدور الآن</div>
-      <label class="switch"><input type="checkbox" name="queue" checked><span></span></label></div></div>
+      <label class="switch"><input type="checkbox" name="queue" checked aria-label="إضافته للدور الآن"><span></span></label></div></div>
     <div class="card" id="apptbox" hidden><h2>${ic('calendar', 20)}حجز موعد</h2>
       <div class="muted" style="margin-bottom:10px">لن يدخل الدور الآن. حدد يوم وساعة مراجعته.</div>
       <div class="grid2"><label class="f">التاريخ (يوم/شهر/سنة)<input name="adate" dir="ltr" inputmode="numeric" value="${keyToDisplay(addDays(todayKey(), 1))}"></label>
@@ -98,9 +98,13 @@ export function renderNewPatient(root) {
   });
   ['name', 'phone', 'whatsapp'].forEach((n) => F(n).addEventListener('input', checkDups));
 
-  f.onsubmit = async (e) => {
-    e.preventDefault();
+  f.onsubmit = (e) => { e.preventDefault(); guard(root.querySelector('#go'), async () => {
     const err = root.querySelector('#err'); err.textContent = '';
+    if (!f.querySelector('input[name=gender]:checked')) {
+      F('gender').closest('.f').scrollIntoView({ block: 'center' }); F('gender').focus({ preventScroll: true });
+      err.textContent = 'اختر الجنس.';
+      return toastErr('اختر الجنس: ذكر أو أنثى');
+    }
     let birthDate = null, birthYear = null;
     if (F('birth').value.trim()) {
       birthDate = parseDisplayDate(F('birth').value);
@@ -116,22 +120,19 @@ export function renderNewPatient(root) {
     }
     const same = dups();
     if (same.length && !await confirmDlg(`يشبه مسجّلاً سابقاً: ${same.map((p) => `${p.name} (ملف ${p.fileNo})`).join('، ')}. هل هو مريض جديد فعلاً؟`)) return;
-    const btn = root.querySelector('#go'); btn.disabled = true;
-    try {
-      const conds = [...f.querySelectorAll('input[name=cond]:checked')].map((c) => c.value);
-      const inf = [...f.querySelectorAll('input[name=inf]:checked')].map((c) => c.value);
-      const p = await createPatient({
-        name: F('name').value.trim(), area: F('area').value.trim(), landmark: F('landmark').value.trim(), known: known.get(), gender: (f.querySelector('input[name=gender]:checked')?.value || ''),
-        birthDate, birthYear, whatsapp: F('whatsapp').value.trim(), phone: F('phone').value.trim(),
-        phonePrivate: F('phonePrivate').checked,
-        chiefComplaint: F('complaint').value.trim(), photoUrl,
-        intake: { conditions: conds }, chronicAlert: conds.length > 0,
-      }, conds.length || inf.length ? { conditions: conds, infectious: inf } : null);
-      if (F('queue').checked) await addToQueue(p, 'new');
-      if (apptDate) await createAppointment({ patientId: p.id, patientName: p.name, phone: p.whatsapp || p.phone || '', date: apptDate, time: F('atime').value, type: 'confirmed', recurrence: null, note: '' });
-      toast(apptDate ? `تم الحفظ — رقم الملف ${p.fileNo}، وموعده ${keyToDisplay(apptDate)} الساعة ${fmt12(F('atime').value)}` : `تم الحفظ — رقم الملف ${p.fileNo}`, 4500);
-      goTo(isDoctor() ? 'patient/' + p.id : F('queue').checked ? 'queue' : apptDate ? 'appointments' : '');
-    } catch (ex) { err.textContent = 'تعذر الحفظ: ' + (ex.message || ex.code); btn.disabled = false; }
-  };
+    const conds = [...f.querySelectorAll('input[name=cond]:checked')].map((c) => c.value);
+    const inf = [...f.querySelectorAll('input[name=inf]:checked')].map((c) => c.value);
+    const p = await createPatient({
+      name: F('name').value.trim(), area: F('area').value.trim(), landmark: F('landmark').value.trim(), known: known.get(), gender: (f.querySelector('input[name=gender]:checked')?.value || ''),
+      birthDate, birthYear, whatsapp: F('whatsapp').value.trim(), phone: F('phone').value.trim(),
+      phonePrivate: F('phonePrivate').checked,
+      chiefComplaint: F('complaint').value.trim(), photoUrl,
+      intake: { conditions: conds }, chronicAlert: conds.length > 0,
+    }, conds.length || inf.length ? { conditions: conds, infectious: inf } : null);
+    if (F('queue').checked) await addToQueue(p, 'new');
+    if (apptDate) await createAppointment({ patientId: p.id, patientName: p.name, phone: p.whatsapp || p.phone || '', date: apptDate, time: F('atime').value, type: 'confirmed', recurrence: null, note: '' });
+    toast(apptDate ? `تم الحفظ — رقم الملف ${p.fileNo}، وموعده ${keyToDisplay(apptDate)} الساعة ${fmt12(F('atime').value)}` : `تم الحفظ — رقم الملف ${p.fileNo}`, 4500);
+    goTo(isDoctor() ? 'patient/' + p.id : F('queue').checked ? 'queue' : apptDate ? 'appointments' : '');
+  }); };
   return () => { un(); known.un(); };
 }

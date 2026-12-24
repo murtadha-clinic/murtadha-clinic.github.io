@@ -6,8 +6,8 @@ const vite = await createServer({ configFile: 'vite.demo.config.js', mode: 'demo
 const load = (f) => vite.ssrLoadModule('/src/' + f);
 const { auth, db } = await load('firebase.js');
 const { signInWithEmailAndPassword } = await vite.ssrLoadModule('/src/demo/mock-auth.js');
-const { doc, getDoc, setDoc } = await vite.ssrLoadModule('/src/demo/mock-firestore.js');
-const { fmt12 } = await load('format.js'), F = await load('finance.js'), W = await load('worklog.js');
+const { doc, getDoc, getDocs, setDoc, collection, query, where } = await vite.ssrLoadModule('/src/demo/mock-firestore.js');
+const { fmt12, parseMoney } = await load('format.js'), F = await load('finance.js'), W = await load('worklog.js');
 await signInWithEmailAndPassword(auth, 'doctor@demo.com');
 
 assert.deepEqual(['00:05', '09:30', '12:00', '23:55', '', undefined].map(fmt12), ['12:05 ص', '9:30 ص', '12:00 م', '11:55 م', '', '']);
@@ -50,6 +50,83 @@ assert.deepEqual(dup('شخص آخر', ['+964 790 111 2233']), ['101']); assert.d
 assert.equal(await F.lastPaymentDate('102'), '');
 await F.recordPayment({ patientId: '102', amount: 1000 });
 assert.equal(await F.lastPaymentDate('102'), D.todayKey());
+
+// المبالغ والهواتف والتواريخ المكتوبة باليد
+assert.deepEqual(['25,000', '٢٥٠٠٠', '25000 د.ع', '0', '', '25 الف', '-5', null].map(parseMoney), [25000, 25000, 25000, 0, null, null, null, null]);
+assert.deepEqual(['07701234567', '7701234567', '+964 770 123 4567', '009647701234567', '96407701234567', '٠٧٧٠١٢٣٤٥٦٧'].map(D.waNumber), Array(6).fill('9647701234567'));
+assert.equal(D.parseDisplayDate('٢٥/١١/٢٠٢٦'), '2026-11-25');
+assert.deepEqual([D.addMonths('2026-01-31', 1), D.addMonths('2026-11-30', 3), D.addMonths('2026-12-05', 1)], ['2026-02-28', '2027-02-28', '2027-01-05']);
+await assert.rejects(D.setOpeningDebt('102', NaN));
+
+// المتبقي على كل عمل: التسديد العام يُحسب على الأقدم أولاً، والدين السابق لا يُحسب تسديداً
+const pr = [{ id: 'new', charged: 100, paid: 0 }, { id: 'x', charged: 90, deleted: true }, { id: 'old', charged: 50, paid: 10 }];
+assert.deepEqual(F.leftByProc(pr, 140), { old: 40, new: 100 });
+assert.deepEqual(F.leftByProc(pr, 70), { old: 0, new: 70 });
+assert.deepEqual(F.leftByProc(pr, 500), { old: 40, new: 100 });
+assert.deepEqual(F.leftByProc(pr, -20), { old: 0, new: 0 });
+assert.deepEqual(F.leftByProc(pr, undefined), { old: 40, new: 100 });
+
+// كشفية قديمة مسجّلة ديناً: تسديدها ينزّل الدين، وإلغاء الدفعة يرجّعه مرة واحدة فقط
+const get = async (...p) => (await getDoc(doc(db, ...p))).data(), bal = async (pid) => (await get('patients', pid, 'finance', 'balance')).balance;
+const pays = async (pid) => (await getDocs(query(collection(db, 'payments'), where('patientId', '==', pid)))).docs.map((d) => ({ id: d.id, ...d.data() }));
+const yest = D.addDays(D.todayKey(), -1);
+await setDoc(doc(db, 'visits', '101_' + yest), { patientId: '101', date: yest, consultPaid: false, consultDebt: 5000 });
+await D.setOpeningDebt('101', 12000);
+assert.ok((await F.receivePayment({ patientId: '101', total: 7000, consult: 5000 })).old);
+assert.equal(await bal('101'), 5000);
+assert.equal((await get('visits', '101_' + yest)).consultPaid, true);
+const cons = (await pays('101')).find((p) => p.kind === 'consult'), work = (await pays('101')).find((p) => p.kind === 'work');
+await F.reversePayment(cons);
+assert.equal(await bal('101'), 10000); assert.equal((await get('visits', '101_' + yest)).consultDebt, 5000);
+await F.reversePayment(work);
+assert.equal(await bal('101'), 12000);
+await assert.rejects(F.reversePayment(cons)); assert.equal(await bal('101'), 12000);
+assert.deepEqual(F.livePayments(await pays('101')), []);
+assert.equal(await F.lastPaymentDate('101'), '');
+
+// كشفية اليوم بلا دين سابق: لا تمس الدين. وبعد «انتهى» تنزل ديناً ثم يُسدَّد
+await F.receivePayment({ patientId: '103', total: 5000, consult: 5000 });
+assert.equal((await get('visits', F.visitId('103'))).consultPaid, true); assert.equal((await get('patients', '103', 'finance', 'balance'))?.balance ?? 0, 0);
+await F.chargeUnpaidConsult('102'); const owed = await bal('102');
+await F.receivePayment({ patientId: '102', total: F.consultFee(), consult: F.consultFee() });
+assert.equal(await bal('102'), owed - Math.min(F.consultFee(), Math.max(0, owed)));
+
+// دفعة على عمل ثم إلغاؤها
+const w = await F.addProcedure({ patientId: '103', teeth: [], type: 'قلع', agreedCost: 30000 });
+await F.startProcedure(w); await F.recordPayment({ patientId: '103', procedureId: w, amount: 10000 });
+assert.equal(await bal('103'), 20000);
+await F.reversePayment((await pays('103')).find((p) => p.procedureId === w));
+assert.equal(await bal('103'), 30000); assert.equal((await get('procedures', w)).paid, 0);
+
+// عدّاد قديم بعد الاسترجاع: لا يُكتب فوق ملف موجود
+await setDoc(doc(db, 'counters', 'patients'), { next: 100 });
+assert.equal((await D.createPatient({ name: 'جديد' })).id, '104');
+assert.equal((await get('patients', '101')).name, 'جعغر صادق مهدي');
+
+// الموعد الدوري: «وصل» يحجز القادم
+(await load('session.js')).state.profile = { role: 'doctor' };
+await setDoc(doc(db, 'appointments', 'rec1'), { patientId: '101', patientName: 'س', date: '2026-01-31', time: '10:00', type: 'scheduled', recurrence: '1', status: 'booked' });
+assert.equal(await D.arriveAppointment({ id: 'rec1', ...(await get('appointments', 'rec1')) }), '2026-02-28');
+assert.equal((await get('appointments', 'rec1')).status, 'arrived');
+const [nx] = await D.getAppointments('2026-02-28');
+assert.equal(nx.status, 'booked'); assert.equal(nx.recurrence, '1'); assert.equal(nx.time, '10:00');
+
+// التواصل: واتساب الأعمال حصراً على الهاتف، والاستقبال اتصال فقط ولا ينفتح له واتساب
+const U = await load('ui.js'), C = await load('views/common.js'), { state } = await load('session.js');
+const url = (ua, touch = 5) => U.chatUrl('0770 123 4567', 'هلا; #1&', ua, touch), q = 'send?phone=9647701234567&text=' + encodeURIComponent('هلا; #1&');
+assert.equal(url('Linux; Android 15'), `intent://${q}#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end`);
+assert.equal(url('iPhone'), 'whatsapp-smb://' + q); assert.equal(url('Macintosh'), 'whatsapp-smb://' + q); assert.equal(url('Macintosh', 0), 'https://web.whatsapp.com/' + q);
+const btns = (role, p) => { state.profile = { role }; return C.contactBtns({ id: '9', ...p }); };
+assert.match(btns('doctor', { phone: '٠٧٧٠ ١' }), /tel:07701"[^]*data-chat="9"/); assert.match(btns('doctor', { phonePrivate: true }), /data-call="9"[^]*data-chat/);
+assert.ok(!/data-chat|واتساب/.test(btns('reception', { whatsapp: '0770' }))); assert.match(btns('reception', { whatsapp: '0770' }), /tel:0770/);
+assert.equal(btns('reception', { phonePrivate: true }), ''); assert.equal(btns('doctor', {}), '');
+state.profile = { role: 'reception' }; assert.equal(await U.openChat('0770', 'x'), false);
+
+// أقرب موعد: يتجاوز الملغى والفائت
+const ap = (id, date, status, time = '10:00') => setDoc(doc(db, 'appointments', id), { patientId: '102', date, time, status });
+assert.equal(await D.nextAppointment('102'), undefined);
+await ap('n1', yest, 'booked'); await ap('n2', D.addDays(D.todayKey(), 1), 'cancelled'); await ap('n3', D.addDays(D.todayKey(), 9), 'booked'); await ap('n4', D.addDays(D.todayKey(), 3), 'booked');
+assert.equal((await D.nextAppointment('102')).id, 'n4');
 
 console.log('كل الفحوص نجحت');
 process.exit(0);

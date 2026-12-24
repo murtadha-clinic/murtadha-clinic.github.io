@@ -11,7 +11,7 @@ const ITEMS = {
   patients: { label: 'سجل المراجعين', icon: 'users', path: 'patients', match: ['patients', 'patient', 'work', 'medical'] },
   appointments: { label: 'المواعيد', icon: 'calendar', path: 'appointments', match: ['appointments'] },
   inquiry: { label: 'الاستعلام', icon: 'search', path: 'inquiry', match: ['inquiry'], perm: 'inquiry' },
-  messages: { label: 'الرسائل', icon: 'message', path: 'messages', match: ['messages'] },
+  messages: { get label() { return isDoctor() ? 'الرسائل' : 'تذكير المواعيد'; }, get icon() { return isDoctor() ? 'message' : 'phone'; }, path: 'messages', match: ['messages'] },
   lab: { label: 'المختبر', icon: 'flask', path: 'lab', match: ['lab'] },
   accounts: { label: 'الحسابات', icon: 'wallet', path: 'accounts', match: ['accounts'] },
   reports: { label: 'التقارير', icon: 'chart', path: 'reports', match: ['reports'] },

@@ -1,10 +1,9 @@
 import { esc, fmtMoney } from '../format.js';
-import { ic } from '../icons.js';
 import { state } from '../session.js';
-import { getPatients, getFinance, getPrivatePhone, setDebtCall, waNumber, todayKey, dateKey, keyToDisplay } from '../data.js';
+import { getPatients, getFinance, getPrivatePhone, setDebtCall, todayKey, dateKey, keyToDisplay } from '../data.js';
 import { lastPaymentDate } from '../finance.js';
-import { modal, openLink, toast } from '../ui.js';
-import { knownRows } from './common.js';
+import { modal, openChat, toast } from '../ui.js';
+import { knownRows, callBtn } from './common.js';
 
 const debtText = (amount) => `تهديكم عيادة الدكتور ${state.settings?.doctorName || ''} أطيب التحايا، ونذكّركم بأن المبلغ المتبقي هو ${fmtMoney(amount)}. شاكرين تعاونكم.`;
 
@@ -35,12 +34,12 @@ export async function renderDebts(box, live) {
           ${r.log ? `<small>آخر اتصال ${keyToDisplay(r.log.date)}${r.log.note ? ': ' + esc(r.log.note) : ''}</small>` : ''}
           ${!r.call && knownRows(r.p) ? `<small>معروفون لدينا:</small>${knownRows(r.p)}` : ''}</div>
         <b>${fmtMoney(r.amount)}</b>
-        <div class="acts">${r.call ? `<a class="btn" href="tel:${esc(r.call)}">${ic('phone', 17)} اتصال</a><button class="btn green" data-wa="${i}">واتساب</button>` : ''}
+        <div class="acts">${r.call ? `${callBtn(r.call)}<button class="btn green" data-wa="${i}">واتساب</button>` : ''}
           <button class="btn ghost" data-log="${i}">اتصلت به</button></div></div>`).join('') || '<div class="muted">لا يوجد مدينون.</div>'}</div>`;
     box.querySelectorAll('input[name=ds]').forEach((x) => (x.onchange = () => { sort = x.value; draw(); }));
     box.querySelectorAll('[data-wa]').forEach((b) => (b.onclick = () => {
-      const r = rows[b.dataset.wa], text = debtText(r.amount);
-      openLink(`https://wa.me/${waNumber(r.wa)}?text=${encodeURIComponent(text)}`, text);
+      const r = rows[b.dataset.wa];
+      openChat(r.wa, debtText(r.amount));
     }));
     box.querySelectorAll('[data-log]').forEach((b) => (b.onclick = () => {
       const r = rows[b.dataset.log];

@@ -4,7 +4,7 @@ import { isDoctor, can } from '../session.js';
 import { chargeUnpaidConsult } from '../finance.js';
 import { openReceive } from './receive.js';
 import { watchQueue, watchPatients, setQueueStatus, setQueuePriority, decideQueue, getPatients } from '../data.js';
-import { avatar, modal, patientPicker, handleArrival } from '../ui.js';
+import { avatar, modal, patientPicker, handleArrival, guard } from '../ui.js';
 import { backBar, fmtArrival } from './common.js';
 
 const STATUS = {
@@ -44,23 +44,23 @@ export function renderQueue(root) {
         ${avatar(pats[x.patientId] || { name: x.patientName }, 44)}
         <div class="t">${esc(x.patientName)} ${x.priority && x.status === 'waiting' ? '<span class="badge off">طارئ</span>' : ''}
           <small>${x.status === 'waiting' ? `رقم ${n} · ` : ''}وصل ${fmtArrival(x)} ${x.chiefComplaint ? '· ' + esc(x.chiefComplaint) : ''}</small>
-          ${x.status === 'declined' && !doctor ? '<small style="color:var(--red)">اطلب منه تسديد المتبقي أولاً</small>' : ''}
+          ${x.status === 'declined' && !doctor ? '<small style="color:var(--bad)">اطلب منه تسديد المتبقي أولاً</small>' : ''}
         </div>
         <span class="badge ${cls}">${label}</span>
         <div class="acts">${acts.join('')}</div></div>`;
     }).join('') + '</div>';
     const x_name = (pid) => live.find((l) => l.patientId === pid)?.patientName || '';
-    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => guard(b, async () => {
       const { a, id, p, v } = b.dataset;
       if (a === 'enter') { await setQueueStatus(id, 'in'); go('patient/' + p); }
       else if (a === 'open') go('patient/' + p);
-      else if (a === 'done') { await setQueueStatus(id, 'done'); await chargeUnpaidConsult(p).catch(() => {}); }
-      else if (a === 'pay') openReceive({ patient: pats[p] || { id: p, name: x_name(p) } });
+      else if (a === 'done') { await chargeUnpaidConsult(p); await setQueueStatus(id, 'done'); } // الكشفية أولاً: إن فشلت لا تنتهي الزيارة بلا تسجيلها
+      else if (a === 'pay') await openReceive({ patient: pats[p] || { id: p, name: x_name(p) } });
       else if (a === 'ok') await decideQueue(id, true);
       else if (a === 'no') await decideQueue(id, false);
       else if (a === 'prio') await setQueuePriority(id, Number(v));
       else if (a === 'rm') await setQueueStatus(id, 'removed');
-    }));
+    })));
   };
   const u1 = watchQueue((l) => { q = l; draw(); });
   const u2 = watchPatients(draw);

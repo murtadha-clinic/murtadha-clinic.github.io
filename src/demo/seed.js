@@ -11,7 +11,7 @@ export function buildSeed() {
   const ym = k(0).slice(0, 7);
 
   put('settings/app', {
-    initialized: true, clinicName: 'عيادة د. أحمد لطب الأسنان', doctorName: 'أحمد',
+    initialized: true, clinicName: 'عيادة د. أحمد لطب الأسنان', doctorName: 'أحمد', clinicPhone: '07800000000',
     permissions: { createAppointment: true, inquiry: true, newPatients: true, showDebtAmount: true, recordPayments: false },
     whatsapp: { enabled: true, daysBefore: 1 }, consultFee: 5000, lastBackupAt: new Date().toISOString(), backupEveryDays: 7,
     recurringExpenses: [

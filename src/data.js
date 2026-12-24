@@ -2,7 +2,8 @@ import {
   collection, doc, onSnapshot, query, where, runTransaction, writeBatch, addDoc, updateDoc, getDoc, getDocs, setDoc, serverTimestamp,
 } from 'firebase/firestore';
 import { db, auth } from './firebase.js';
-import { audit } from './session.js';
+import { audit, can } from './session.js';
+import { latin } from './format.js';
 
 /* ---------- تواريخ (المفتاح الداخلي yyyy-mm-dd، والعرض dd/mm/yyyy) ---------- */
 const pad = (n) => String(n).padStart(2, '0');
@@ -10,10 +11,15 @@ export const dateKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth(
 export const keyToDisplay = (k) => { const [y, m, d] = k.split('-'); return `${d}/${m}/${y}`; };
 export const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dateKey(new Date(y, m - 1, d + n)); };
 export const todayKey = () => dateKey();
+// نفس اليوم بعد n شهر (31 → آخر يوم بالشهر القصير)
+export const addMonths = (key, n) => {
+  const [y, m, d] = key.split('-').map(Number);
+  return dateKey(new Date(y, m - 1 + n, Math.min(d, new Date(y, m + n, 0).getDate())));
+};
 
 // "25/11/2026" → "2026-11-25" أو null
 export function parseDisplayDate(s) {
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s).trim());
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(latin(s).trim());
   if (!m) return null;
   const [d, mo, y] = [+m[1], +m[2], +m[3]];
   const dt = new Date(y, mo - 1, d);
@@ -27,14 +33,12 @@ export function normAr(s) {
     .replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/\s+/g, ' ').trim();
 }
-const digits = (s) => String(s || '').replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/\D/g, '');
+const digits = (s) => latin(s).replace(/\D/g, '');
 
 // رقم عراقي → صيغة دولية لرابط wa.me
 export function waNumber(raw) {
-  let d = digits(raw);
-  if (d.startsWith('00')) d = d.slice(2);
-  if (d.startsWith('0')) d = '964' + d.slice(1);
-  return d;
+  const d = digits(raw).replace(/^00/, '').replace(/^964/, '').replace(/^0/, '');
+  return /^7\d{9}$/.test(d) ? '964' + d : digits(raw).replace(/^00/, '').replace(/^0/, '964'); // 770… بلا صفر رقم عراقي
 }
 
 /* ---------- مخزن المرضى (يُحمَّل مرة ويُحدَّث لحظياً) ---------- */
@@ -149,7 +153,9 @@ export async function createPatient(data, medical = null) {
   const counter = doc(db, 'counters', 'patients');
   const id = await runTransaction(db, async (tx) => {
     const snap = await tx.get(counter);
-    const next = (snap.exists() ? snap.data().next : 0) + 1;
+    let next = (snap.exists() ? snap.data().next : 0) + 1;
+    // بعد استرجاع نسخة قديمة يرجع العدّاد للوراء: لا نكتب فوق ملف موجود
+    while ((await tx.get(doc(db, 'patients', String(next)))).exists()) next++;
     tx.set(counter, { next });
     tx.set(doc(db, 'patients', String(next)), {
       ...data, fileNo: next, owes: false, chronicAlert: !!data.chronicAlert,
@@ -193,10 +199,20 @@ export async function getFinance(patientId) {
   } catch { return null; } // لا صلاحية
 }
 
+// الرصيد لحظياً. null = تعذر التحميل (وليس صفراً)
+export function watchFinance(pid, fn) {
+  let last; // بدون تكرار: كل نداء يعيد رسم الشاشة
+  const tell = (f) => { const k = JSON.stringify(f); if (k !== last) { last = k; fn(f); } };
+  // includeMetadataChanges: «لا يوجد رصيد» من ذاكرة الجهاز يحتاج تأكيد السيرفر، وبدونها لا يصلنا التأكيد
+  return onSnapshot(doc(db, 'patients', pid, 'finance', 'balance'), { includeMetadataChanges: true },
+    (s) => tell(s.exists() ? s.data() : s.metadata?.fromCache ? null : { balance: 0 }), () => tell(null));
+}
+
 // دين سابق (الطبيب): يحدّد الرصيد ويحدّث علامة «عليه مبلغ»
 export async function setOpeningDebt(patientId, amount) {
   const before = await getFinance(patientId);
-  const v = Math.max(0, Math.round(Number(amount) || 0));
+  const v = Math.round(amount);
+  if (!(v >= 0)) throw new Error('المبلغ غير صحيح');
   await setDoc(doc(db, 'patients', patientId, 'finance', 'balance'), { balance: v });
   await updateDoc(doc(db, 'patients', patientId), { owes: v > 0 });
   await audit('setOpeningDebt', 'patients', patientId, before?.balance ?? null, v);
@@ -240,10 +256,30 @@ export async function createAppointment(a) {
 }
 export const setAppointment = (id, patch) => updateDoc(doc(db, 'appointments', id), patch);
 
+// «وصل»: والموعد الدوري يُحجز له الموعد القادم معه. ترجع تاريخ الموعد القادم إن وُجد
+export async function arriveAppointment(a) {
+  const next = a.recurrence && can('createAppointment') ? addMonths(a.date, Number(a.recurrence)) : null;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'appointments', a.id), { status: 'arrived' });
+  if (next) batch.set(doc(collection(db, 'appointments')), {
+    patientId: a.patientId, patientName: a.patientName, phone: a.phone || '', date: next, time: a.time, type: a.type,
+    recurrence: a.recurrence, note: a.note || '', status: 'booked', createdAt: serverTimestamp(), createdBy: auth.currentUser.uid,
+  });
+  await batch.commit();
+  return next;
+}
+
 export function watchAppointments(date, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '==', date)), (s) => {
     fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
   }, () => fn([]));
+}
+// أقرب موعد محجوز لم يفت وقته
+export async function nextAppointment(pid) {
+  const now = new Date(), t = `${todayKey()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const at = (a) => `${a.date} ${a.time || '23:59'}`;
+  const s = await getDocs(query(collection(db, 'appointments'), where('patientId', '==', pid)));
+  return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && at(a) >= t).sort((a, b) => at(a).localeCompare(at(b)))[0];
 }
 // تذكيرات طلب الاستقبال من الطبيب إرسالها (مريض رقمه عند الطبيب فقط)
 export function watchDoctorReminders(fn) {

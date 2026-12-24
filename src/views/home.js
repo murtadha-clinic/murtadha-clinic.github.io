@@ -4,7 +4,7 @@ import { go } from '../nav.js';
 import { state, isDoctor, can } from '../session.js';
 import { watchQueue, decideQueue, getFinance, getPrivatePhone, watchDoctorReminders, watchAppointments, setAppointment, todayKey, keyToDisplay } from '../data.js';
 import { sendReminder } from './messages.js';
-import { toast, avatar, logoMark } from '../ui.js';
+import { toast, avatar, logoMark, guard } from '../ui.js';
 
 // بطاقات الاستقبال. تظهر حسب الصلاحيات.
 const RECEPTION_TILES = [
@@ -13,7 +13,7 @@ const RECEPTION_TILES = [
   { id: 'patients', icon: 'users', title: 'سجل المراجعين', sub: 'كل المرضى، وما عُمل لهم' },
   { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون', perm: 'inquiry' },
   { id: 'queue', icon: 'queue', title: 'الجدول (الدور)', sub: 'المنتظرون حسب الأسبقية' },
-  { id: 'messages', icon: 'message', title: 'الرسائل', sub: 'تذكيرات واتساب' },
+  { id: 'messages', icon: 'phone', title: 'تذكير المواعيد', sub: 'الاتصال بمن لديه موعد' },
 ];
 
 const DOCTOR_TILES = [
@@ -95,7 +95,7 @@ export function renderHome(root) {
     box.innerHTML = reqs.map((r, i) => `<div class="row">
       ${avatar({ name: r.patientName }, 42)}
       <div class="t">الاستقبال يطلب الإذن بإضافة <b>${esc(r.patientName)}</b> للجدول
-        <small>عليه ${fmtMoney(fin[i]?.balance || 0)} · <a href="#" data-go="patient/${r.patientId}">فتح الملف ومراجعة الدفعات</a></small></div>
+        <small>${fin[i] ? 'عليه ' + fmtMoney(fin[i].balance) : 'تعذر تحميل مبلغ دينه'} · <a href="#" data-go="patient/${r.patientId}">فتح الملف ومراجعة الدفعات</a></small></div>
       <div class="acts"><button class="btn green" data-a="ok" data-id="${r.id}">موافق</button>
       <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('') + list.map((a, i) => `<div class="row">
       ${avatar({ name: a.patientName }, 42)}
@@ -104,11 +104,11 @@ export function renderHome(root) {
       <div class="acts">${phones[i] ? `<button class="btn green" data-rem="${i}">واتساب</button>` : `<button class="btn ghost" data-go="patient/${a.patientId}">فتح الملف</button>`}
       <button class="btn ghost" data-told="${i}">بلّغته</button></div></div>`).join('');
     box.querySelectorAll('[data-rem]').forEach((b) => (b.onclick = () => sendReminder(list[b.dataset.rem], phones[b.dataset.rem])));
-    box.querySelectorAll('[data-told]').forEach((b) => (b.onclick = () => setAppointment(list[b.dataset.told].id, { reminderSentAt: new Date().toISOString() })));
-    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+    box.querySelectorAll('[data-told]').forEach((b) => (b.onclick = () => guard(b, () => setAppointment(list[b.dataset.told].id, { reminderSentAt: new Date().toISOString() }))));
+    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => guard(b, async () => {
       await decideQueue(b.dataset.id, b.dataset.a === 'ok');
       toast(b.dataset.a === 'ok' ? 'تمت الموافقة' : 'تم الاعتذار، يُبلَّغ المراجع بالتسديد');
-    }));
+    })));
     const ids = [...reqs, ...list].map((r) => r.id);
     if (ids.some((x) => !seen.has(x))) navigator.vibrate?.(200);
     seen = new Set(ids);

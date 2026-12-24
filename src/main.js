@@ -12,7 +12,7 @@ import { renderNewPatient } from './views/newpatient.js';
 import { renderQueue } from './views/queue.js';
 import { renderAppointments } from './views/appointments.js';
 import { renderInquiry } from './views/inquiry.js';
-import { renderMessages } from './views/messages.js';
+import { renderMessages, contactPatient } from './views/messages.js';
 import { renderPatients } from './views/patients.js';
 import { renderPatientFile } from './views/patientfile.js';
 import { renderWork } from './views/work.js';
@@ -22,6 +22,8 @@ import { renderAccounts } from './views/accounts.js';
 import { renderReports } from './views/reports.js';
 import { runRecurring } from './accounts.js';
 import { backfillWorkLog } from './worklog.js';
+import { closeAll, toastErr, guard } from './ui.js';
+import { errText } from './format.js';
 
 const root = document.getElementById('app');
 let cleanup = null;
@@ -53,7 +55,7 @@ function route(view) {
 let ranRecurring = false, ranBackfill = false;
 let lastSig = '';
 // شاشات فيها إدخال جارٍ أو تبويب مفتوح: لا تُعاد رسمها عند تغيّر الإعدادات فقط
-const STICKY = new Set(['work', 'accounts']);
+const STICKY = new Set(['work', 'accounts', 'new-patient', 'control', 'medical']);
 function render() {
   if (configured && state.status === 'ready' && cleanup) {
     const path = currentPath();
@@ -61,7 +63,7 @@ function render() {
   }
   cleanup?.(); cleanup = null;
   if (!configured) return renderNoConfig(root);
-  if (state.status !== 'ready') { resetData(); lastSig = ''; }
+  if (state.status !== 'ready') { resetData(); closeAll(); lastSig = ''; }
   switch (state.status) {
     case 'loading': return renderLoading(root);
     case 'signedOut': return renderLogin(root);
@@ -85,6 +87,14 @@ function render() {
     }
   }
 }
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-chat],[data-call]');
+  if (b) guard(b, () => contactPatient(b.dataset.chat || b.dataset.call, !!b.dataset.call));
+});
+
+// شبكة أمان: أي عملية فشلت ولم تُعالَج بمكانها لا تمر بصمت
+window.addEventListener('unhandledrejection', (e) => toastErr(errText(e.reason)));
 
 if (configured) {
   subscribe(render);

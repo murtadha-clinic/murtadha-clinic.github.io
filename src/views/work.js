@@ -1,16 +1,16 @@
 import { esc, fmtMoney } from '../format.js';
 import { go } from '../nav.js';
-import { confirmDlg, modal, toast } from '../ui.js';
+import { confirmDlg, modal, toast, toastErr, guard } from '../ui.js';
 import { isDoctor } from '../session.js';
-import { getPatients, watchPatients, keyToDisplay, parseDisplayDate, todayKey } from '../data.js';
+import { getPatients, watchPatients, keyToDisplay, parseDisplayDate, todayKey, dateKey, watchFinance } from '../data.js';
 import { toothChart, teethSummary, toothKey } from '../teeth.js';
-import { addProcedure, watchProcedures, startProcedure, finishProcedure, setPendingWork, updateProcedure, deleteProcedure, restoreProcedure, setSession } from '../finance.js';
+import { addProcedure, watchProcedures, startProcedure, finishProcedure, setPendingWork, updateProcedure, deleteProcedure, restoreProcedure, setSession, leftByProc, paidOf } from '../finance.js';
 import { openConsent } from '../consent.js';
 import { openPaymentSheet, openCostChange } from './paysheet.js';
 import { createLabOrder, isLabType } from '../lab.js';
 import { getTypes, fillClass, isRct, typeName, quickAddType, openTypesManager } from '../ptypes.js';
 import { ic } from '../icons.js';
-import { backBar } from './common.js';
+import { backBar, balanceText } from './common.js';
 import { syncWorkLog } from '../worklog.js';
 
 export const ST = { planned: ['مخطط', 'warn'], started: ['قيد العمل', ''], done: ['انتهى', 'ok'] };
@@ -39,6 +39,8 @@ export function renderWork(root, pid) {
   let tab = 'current', procs = [], chart = null;
   const blank = () => ({ type: '', notes: '', comp: '', cost: '', teeth: [] });
   let form = blank();
+  // تبقى مع إعادة رسم الصفحة: نص لم يُحفظ بعد، ومفتاح «الدفع بعد الانتهاء»
+  let pend = null, payAfter = true, fin, left = {};
   const selected = new Set();
   const patient = () => getPatients().find((p) => p.id === pid);
   const live = () => procs.filter((x) => !x.deleted);
@@ -79,12 +81,12 @@ export function renderWork(root, pid) {
     });
   };
 
-  const rowHtml = (x, pick) => `<div class="row" style="align-items:flex-start">
-      ${pick ? `<input type="checkbox" data-sel="${x.id}" ${selected.has(x.id) ? 'checked' : ''} style="margin-top:6px">` : ''}
+  const rowHtml = (x, pick) => `<div class="row wrk" style="align-items:flex-start">
+      ${pick ? `<input type="checkbox" data-sel="${x.id}" aria-label="تحديد ${esc(x.type)}" ${selected.has(x.id) ? 'checked' : ''} style="margin-top:6px">` : ''}
       <div class="t"><b>${typeName(x.type)}</b> <span class="badge ${ST[x.status][1]}">${ST[x.status][0]}</span>
         <small>${esc(teethSummary(x.teeth) || 'بدون تحديد سن')} ${x.notes ? '· ' + esc(x.notes) : ''}</small>
         ${x.complication ? `<div class="comp">${ic('alert', 15)} كمبلكيشن: ${esc(x.complication)}</div>` : ''}
-        <small>الكلفة ${fmtMoney(x.agreedCost)} · مدفوع ${fmtMoney(x.paid || 0)}${x.finishedAt?.toDate ? ' · انتهى ' + keyToDisplay(x.finishedAt.toDate().toISOString().slice(0, 10)) : ''}</small>
+        <small>الكلفة ${fmtMoney(x.agreedCost)} · مدفوع ${fmtMoney(paidOf(x, left[x.id]))}${left[x.id] ? ` · <b style="color:var(--bad)">المتبقي ${fmtMoney(left[x.id])}</b>` : ''}${x.finishedAt?.toDate ? ' · انتهى ' + keyToDisplay(dateKey(x.finishedAt.toDate())) : ''}</small>
         ${isRct(x.type) ? (x.status === 'planned' ? '<small>الجلسات الثلاث تُسجَّل بعد «المباشرة بالعمل»</small>' : sessionsHtml(x)) : ''}</div>
       <div class="acts">
         ${x.status === 'started' ? `<button class="btn green" data-a="fin" data-id="${x.id}">انتهى</button>` : ''}
@@ -94,6 +96,7 @@ export function renderWork(root, pid) {
 
   const body = () => {
     const box = root.querySelector('#body');
+    left = leftByProc(procs, fin?.balance);
     if (tab === 'past') {
       const done = live().filter((x) => x.status === 'done');
       const gone = procs.filter((x) => x.deleted);
@@ -121,12 +124,12 @@ export function renderWork(root, pid) {
         <label class="f">الكلفة المتفق عليها (د.ع)<input id="cost" type="number" min="0" inputmode="numeric" value="${esc(form.cost)}"></label>
         <div class="error" id="err"></div>
         <button class="btn block" id="add">إضافة لخطة العلاج</button></div>
-      <div class="card"><h2>الأعمال الحالية</h2>${cur.length ? cur.map((x) => rowHtml(x, true)).join('') : '<div class="muted">لا يوجد.</div>'}</div>
+      <div class="card"><h2>الأعمال الحالية</h2><div class="row"><div class="t">دين المريض الكلي</div><b>${balanceText(fin)}</b></div>${cur.length ? cur.map((x) => rowHtml(x, true)).join('') : '<div class="muted">لا يوجد.</div>'}</div>
       <div class="card"><h2>ما لم يُنجز اليوم</h2>
-        <textarea id="pend" rows="3" style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line)" placeholder="يظهر بملف المريض بالزيارات القادمة">${esc(patient()?.pendingWork || '')}</textarea>
+        <textarea id="pend" rows="3" style="width:100%;padding:10px;border-radius:12px;border:1px solid var(--line)" aria-label="ما لم يُنجز اليوم" placeholder="يظهر بملف المريض بالزيارات القادمة">${esc(pend ?? patient()?.pendingWork ?? '')}</textarea>
         <button class="btn ghost" id="savep" style="margin-top:8px">حفظ</button></div>
       <label class="row"><div class="t">الدفع بعد الانتهاء<small>بعد «انتهى» تفتح شاشة الدفع تلقائياً</small></div>
-        <span class="switch"><input type="checkbox" id="payafter" checked><span></span></span></label>
+        <span class="switch"><input type="checkbox" id="payafter" ${payAfter ? 'checked' : ''}><span></span></span></label>
       <div class="btnrow"><button class="btn" id="consent">${ic('pen', 20)} إقرار المريض</button><button class="btn red" id="begin">${ic('play', 18)} المباشرة بالعمل</button></div>`;
     chart = toothChart(box.querySelector('#chart'), { marks, selected: form.teeth.map(toothKey), onChange: (t) => (form.teeth = t) });
     typeChips(box.querySelector('#types'), 'ptype', form.type, (t) => {
@@ -137,36 +140,41 @@ export function renderWork(root, pid) {
     box.querySelector('#notes').oninput = (e) => (form.notes = e.target.value);
     box.querySelector('#comp').oninput = (e) => (form.comp = e.target.value);
     box.querySelector('#cost').oninput = (e) => (form.cost = e.target.value);
-    box.querySelector('#add').onclick = async () => {
+    box.querySelector('#pend').oninput = (e) => (pend = e.target.value);
+    box.querySelector('#payafter').onchange = (e) => (payAfter = e.target.checked);
+    box.querySelector('#add').onclick = (e) => guard(e.currentTarget, async () => {
       const err = box.querySelector('#err'); err.textContent = '';
       const type = form.type.trim();
       if (!type) return (err.textContent = 'اختر نوع العمل من القائمة، أو أضف نوعاً جديداً.');
       if (form.cost === '' || !(Number(form.cost) >= 0)) return (err.textContent = 'حدد الكلفة المتفق عليها قبل البدء.');
-      const teeth = chart.get();
-      const id = await addProcedure({ patientId: pid, teeth, type, notes: form.notes.trim(), complication: form.comp.trim(), agreedCost: Number(form.cost) });
+      const teeth = chart.get(), sent = form;
+      form = blank(); // قبل الحفظ: القائمة تُعاد رسمها أثناءه، فلا تبقى الاستمارة معبّأة لضغطة ثانية
+      let id;
+      try { id = await addProcedure({ patientId: pid, teeth, type, notes: sent.notes.trim(), complication: sent.comp.trim(), agreedCost: Number(sent.cost) }); }
+      catch (ex) { form = sent; if (root.querySelector('#body')) body(); throw ex; }
       const typeObj = getTypes().find((t) => t.name === type);
       if ((typeObj ? typeObj.lab : isLabType(type)) && await confirmDlg('هذا عمل مخبري. إنشاء عمل في المختبر وربطه بالمريض؟')) {
-        await createLabOrder({ patientId: pid, patientName: patient().name, procedureId: id, workType: type, teeth, notes: form.notes.trim() });
+        await createLabOrder({ patientId: pid, patientName: patient().name, procedureId: id, workType: type, teeth, notes: sent.notes.trim() });
         toast('أُنشئ عمل المختبر');
       }
       selected.add(id);
-      form = blank();
-      body();
+      if (root.querySelector('#body')) body();
       toast('أُضيف العمل لخطة العلاج');
-    };
-    box.querySelector('#savep').onclick = async () => { await setPendingWork(pid, box.querySelector('#pend').value.trim()); toast('تم الحفظ'); };
+    });
+    box.querySelector('#savep').onclick = (e) => guard(e.currentTarget, async () => { await setPendingWork(pid, box.querySelector('#pend').value.trim()); pend = null; toast('تم الحفظ'); });
     const chosen = () => cur.filter((x) => selected.has(x.id)).length ? cur.filter((x) => selected.has(x.id)) : cur;
     box.querySelector('#consent').onclick = () => {
       const list = chosen();
-      if (!list.length) return toast('أضف إجراءً أولاً');
+      if (!list.length) return toastErr('أضف إجراءً أولاً');
       openConsent({ patient: patient(), procedures: list });
     };
-    box.querySelector('#begin').onclick = async () => {
+    box.querySelector('#begin').onclick = (e) => guard(e.currentTarget, async () => {
       const list = chosen().filter((x) => x.status === 'planned');
-      if (!list.length) return toast('لا يوجد عمل مخطط للمباشرة');
+      if (!list.length) return toastErr('لا يوجد عمل مخطط للمباشرة');
+      if (!list.some((x) => selected.has(x.id)) && !await confirmDlg(`لم تحدد عملاً. المباشرة بكل الأعمال المخططة (${list.length}) وتسجيل ${fmtMoney(list.reduce((s, x) => s + x.agreedCost, 0))} على المريض؟`)) return;
       for (const x of list) await startProcedure(x.id);
       toast('بدأ العمل — سُجّلت الكلفة على حساب المريض');
-    };
+    });
     wire(box);
   };
 
@@ -187,15 +195,15 @@ export function renderWork(root, pid) {
       <button class="btn ghost block" id="del" style="margin-top:8px;color:var(--bad)">حذف هذا العمل</button>`, (el, close) => {
       typeChips(el.querySelector('#etypes'), 'etype', x.type, (t) => { if (t) type = t.name; });
       const ch = toothChart(el.querySelector('#echart'), { selected: teethSel.map(toothKey), onChange: (t) => (teethSel = t) });
-      el.querySelector('#save').onclick = async () => {
+      el.querySelector('#save').onclick = (e) => guard(e.currentTarget, async () => {
         const cost = el.querySelector('#ec').value;
         if (cost === '' || !(Number(cost) >= 0)) return (el.querySelector('#err').textContent = 'أدخل الكلفة.');
         await updateProcedure(x.id, { type, notes: el.querySelector('#en').value.trim(), complication: el.querySelector('#ek').value.trim(), teeth: ch.get(), agreedCost: Number(cost), status: el.querySelector('input[name=es]:checked').value });
         toast('تم حفظ التعديل'); close();
-      };
-      el.querySelector('#del').onclick = async () => {
+      });
+      el.querySelector('#del').onclick = (e) => guard(e.currentTarget, async () => {
         if (await askDelete(x)) close();
-      };
+      });
     });
   };
 
@@ -208,22 +216,23 @@ export function renderWork(root, pid) {
   const wire = (box) => {
     box.querySelectorAll('[data-ses]').forEach((b) => (b.onclick = () => openSession(procs.find((y) => y.id === b.dataset.id), b.dataset.ses)));
     box.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => (c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel))));
-    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+    box.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => guard(b, async () => {
       const x = procs.find((y) => y.id === b.dataset.id);
       const a = b.dataset.a;
       if (a === 'fin') {
         await finishProcedure(x.id);
-        if (root.querySelector('#payafter')?.checked !== false) openPaymentSheet({ patient: patient(), procedure: { ...x, status: 'done' } });
-      } else if (a === 'pay') openPaymentSheet({ patient: patient(), procedure: x });
+        if (payAfter && root.querySelector('#body')) openPaymentSheet({ patient: patient(), procedure: { ...x, status: 'done' }, left: left[x.id] });
+      } else if (a === 'pay') openPaymentSheet({ patient: patient(), procedure: x, left: left[x.id] });
       else if (a === 'edit') openEdit(x);
       else if (a === 'del') await askDelete(x);
       else if (a === 'restore') { await restoreProcedure(x.id); toast('تم الاسترجاع'); }
-      else openCostChange({ procedure: x });
-    }));
+      else openCostChange({ procedure: x, left: left[x.id] });
+    })));
   };
 
   const u1 = watchPatients(() => { if (!root.querySelector('#body')) shell(); });
   const u2 = watchProcedures(pid, (l) => { procs = l; if (root.querySelector('#body')) body(); else shell(); syncWorkLog(pid); });
+  const u3 = watchFinance(pid, (f) => { fin = f; if (root.querySelector('#body')) body(); });
   shell();
-  return () => { u1(); u2(); };
+  return () => { u1(); u2(); u3(); };
 }
