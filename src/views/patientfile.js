@@ -1,6 +1,6 @@
 import { collection, addDoc, onSnapshot, query, where, serverTimestamp } from 'firebase/firestore';
 import { ic } from '../icons.js';
-import { go } from '../nav.js';
+import { go, currentPath } from '../nav.js';
 import { promptDlg } from '../ui.js';
 import { db, auth } from '../firebase.js';
 import { esc, fmtMoney, fmtDate } from '../format.js';
@@ -73,7 +73,7 @@ export function renderPatientFile(root, id) {
         <div class="thumbs">${S.media.map((m) => `<img src="${m.url}" data-media="${m.id}" alt="${KIND[m.kind]}">`).join('')}</div>
         ${S.media.length ? '' : '<div class="muted">لا يوجد.</div>'}</div></div>`;
 
-    root.querySelector('#back').onclick = () => (go('patients'));
+    root.querySelector('#back').onclick = () => go(currentPath().endsWith('/debts') ? 'accounts/debts' : 'patients');
     root.querySelector('#editp').onclick = () => openPatientEdit(p, S.privPhone, (v) => { S.privPhone = v; draw(); });
     root.querySelector('#work').onclick = () => (go('work/' + id));
     root.querySelector('#med').onclick = () => (go('medical/' + id));

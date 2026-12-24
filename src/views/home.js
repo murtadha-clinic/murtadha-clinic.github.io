@@ -9,8 +9,8 @@ import { toast, avatar, logoMark } from '../ui.js';
 // بطاقات الاستقبال. تظهر حسب الصلاحيات.
 const RECEPTION_TILES = [
   { id: 'new-patient', icon: 'userPlus', title: 'مريض جديد', sub: 'تسجيل ملف وإضافته للدور', perm: 'newPatients' },
-  { id: 'patients', icon: 'users', title: 'المرضى', sub: 'بحث، وما عُمل للمريض سابقاً' },
   { id: 'appointments', icon: 'calendar', title: 'المواعيد', sub: 'حجز ومراجعة المواعيد' },
+  { id: 'patients', icon: 'users', title: 'سجل المراجعين', sub: 'كل المرضى، وما عُمل لهم' },
   { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون', perm: 'inquiry' },
   { id: 'queue', icon: 'queue', title: 'الجدول (الدور)', sub: 'المنتظرون حسب الأسبقية' },
   { id: 'messages', icon: 'message', title: 'الرسائل', sub: 'تذكيرات واتساب' },
@@ -18,12 +18,12 @@ const RECEPTION_TILES = [
 
 const DOCTOR_TILES = [
   { id: 'queue', icon: 'queue', title: 'الدور', sub: 'المنتظرون من الاستقبال' },
-  { id: 'patients', icon: 'users', title: 'المرضى', sub: 'البحث وملفات المرضى' },
   { id: 'appointments', icon: 'calendar', title: 'المواعيد', sub: 'تقويم الحجوزات' },
+  { id: 'patients', icon: 'users', title: 'سجل المراجعين', sub: 'كل المرضى وملفاتهم' },
   { id: 'inquiry', icon: 'search', title: 'الاستعلام', sub: 'حجوزات اليوم والمدينون' },
   { id: 'messages', icon: 'message', title: 'الرسائل', sub: 'تذكيرات واتساب' },
   { id: 'lab', icon: 'flask', title: 'المختبر', sub: 'تتبع التركيبات' },
-  { id: 'accounts', icon: 'wallet', title: 'الحسابات', sub: 'الواردات والمصاريف' },
+  { id: 'accounts', icon: 'wallet', title: 'الحسابات', sub: 'الواردات والمصاريف والديون' },
   { id: 'reports', icon: 'chart', title: 'التقارير', sub: 'يومي، أسبوعي، شهري' },
   { id: 'control', icon: 'sliders', title: 'لوحة التحكم', sub: 'الصلاحيات والإعدادات' },
 ];

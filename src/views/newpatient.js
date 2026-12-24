@@ -1,8 +1,8 @@
 import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { can } from '../session.js';
-import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, createAppointment, addDays, todayKey, keyToDisplay } from '../data.js';
-import { avatar, compressImage, toast, knownPicker, time12 } from '../ui.js';
+import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, likelyDuplicates, createAppointment, addDays, todayKey, keyToDisplay } from '../data.js';
+import { avatar, compressImage, confirmDlg, toast, knownPicker, time12 } from '../ui.js';
 import { ic } from '../icons.js';
 import { isDoctor } from '../session.js';
 import { go as goTo } from '../nav.js';
@@ -84,12 +84,13 @@ export function renderNewPatient(root) {
   };
 
   // تنبيه تشابه الأسماء + اقتراح المناطق
+  const dups = () => likelyDuplicates(F('name').value, [F('phone').value, F('whatsapp').value]);
   const checkDups = () => {
-    const hits = [...searchPatients(F('name').value, all), ...searchPatients(F('phone').value || F('whatsapp').value, all)]
+    const hits = [...dups(), ...searchPatients(F('name').value, all), ...searchPatients(F('phone').value || F('whatsapp').value, all)]
       .filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i).slice(0, 4);
     root.querySelector('#dups').innerHTML = hits.length
       ? `<div class="banner">${ic('alert', 20)}<div>يشبه مسجّلين سابقاً. تأكد قبل إنشاء ملف جديد:${hits.map((p) =>
-          `<div>${esc(p.name)} · ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}</div>`).join('')}</div>` : '';
+          `<div><a href="#" data-go="patient/${p.id}">${esc(p.name)}</a> · ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}</div>`).join('')}</div>` : '';
   };
   const un = watchPatients((list) => {
     all = list;
@@ -113,6 +114,8 @@ export function renderNewPatient(root) {
       if (!apptDate) return (err.textContent = 'تاريخ الموعد غير صحيح. اكتبه هكذا: 25/11/2026');
       if (!F('atime').value) return (err.textContent = 'حدد ساعة الموعد.');
     }
+    const same = dups();
+    if (same.length && !await confirmDlg(`يشبه مسجّلاً سابقاً: ${same.map((p) => `${p.name} (ملف ${p.fileNo})`).join('، ')}. هل هو مريض جديد فعلاً؟`)) return;
     const btn = root.querySelector('#go'); btn.disabled = true;
     try {
       const conds = [...f.querySelectorAll('input[name=cond]:checked')].map((c) => c.value);

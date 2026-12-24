@@ -157,6 +157,12 @@ export function watchPayments(patientId, fn) {
   }, () => fn([]));
 }
 
+// تاريخ آخر دفعة ('' إذا لم يدفع)
+export async function lastPaymentDate(pid) {
+  const s = await getDocs(query(collection(db, 'payments'), where('patientId', '==', pid)));
+  return s.docs.reduce((m, d) => (d.data().date > m ? d.data().date : m), '');
+}
+
 /* ---------- الكشفية: زيارة اليوم ---------- */
 export const visitId = (pid, day = todayKey()) => `${pid}_${day}`;
 export function watchVisit(pid, fn) {

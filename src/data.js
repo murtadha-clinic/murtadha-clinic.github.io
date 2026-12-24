@@ -27,7 +27,7 @@ export function normAr(s) {
     .replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/\s+/g, ' ').trim();
 }
-const digits = (s) => String(s || '').replace(/\D/g, '');
+const digits = (s) => String(s || '').replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/\D/g, '');
 
 // رقم عراقي → صيغة دولية لرابط wa.me
 export function waNumber(raw) {
@@ -63,10 +63,58 @@ export function searchPatients(term, list = patients) {
     .filter((p) => {
       const name = normAr(p.name);
       if (toks.length && toks.every((k) => name.includes(k))) return true;
+      if (t && name.replace(/ /g, '').includes(t.replace(/ /g, ''))) return true; // «عبد الله» = «عبدالله»
       if (num.length >= 3 && (digits(p.phone).includes(num) || digits(p.whatsapp).includes(num))) return true;
       return num && String(p.fileNo) === num;
     })
     .slice(0, 30);
+}
+
+/* ---------- بحث يتحمل الخطأ الإملائي ---------- */
+// عدد الأخطاء بين كلمتين (حرف خطأ أو ناقص أو زائد أو حرفان متبادلان)
+function typos(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+// يقبل أيضاً كلمة لم تكتمل كتابتها
+const typing = (q, w) => Math.min(typos(q, w), w.length > q.length ? typos(q, w.slice(0, q.length)) : 9);
+const localNum = (s) => waNumber(s).replace(/^964/, '');
+
+// «هل تقصد؟»: القريبون من البحث وليسوا ضمن نتائجه المطابقة
+export function nearPatients(term) {
+  const exact = new Set(searchPatients(term).map((p) => p.id));
+  const toks = normAr(term).split(' ').filter(Boolean);
+  const num = localNum(term);
+  if (!toks.length) return [];
+  return patients.filter((p) => !exact.has(p.id)).map((p) => {
+    if (num.length >= 7) {
+      const e = Math.min(...[p.phone, p.whatsapp].filter(Boolean).map((x) => typing(num, localNum(x))), 9);
+      return { p, e: e <= (num.length >= 9 ? 2 : 1) ? e : 9 };
+    }
+    const words = normAr(p.name).split(' ');
+    return { p, e: toks.reduce((sum, q) => {
+      const e = Math.min(...words.map((w) => typing(q, w)));
+      return sum + (e <= (q.length < 3 ? 0 : q.length < 6 ? 1 : 2) ? e : 9);
+    }, 0) };
+  }).filter((x) => x.e < 9).sort((a, b) => a.e - b.e).slice(0, 10).map((x) => x.p);
+}
+
+// قبل إنشاء ملف: مسجّلون قد يكونون نفس الشخص (رقم مطابق أو بخطأ واحد، أو أول ثلاثة أسماء بخطأ واحد)
+export function likelyDuplicates(name, nums) {
+  const t = normAr(name).split(' ').filter(Boolean);
+  const ph = nums.map(localNum).filter((x) => x.length >= 7);
+  return patients.filter((p) => {
+    if (ph.some((x) => [p.phone, p.whatsapp].some((y) => y && typos(x, localNum(y)) <= 1))) return true;
+    const n = normAr(p.name).split(' ');
+    const k = Math.min(3, t.length, n.length);
+    return k > 0 && t.slice(0, k).reduce((sum, x, i) => sum + typos(x, n[i]), 0) <= 1;
+  }).slice(0, 5);
 }
 
 /* ---------- مخزن دور اليوم ---------- */
@@ -153,6 +201,9 @@ export async function setOpeningDebt(patientId, amount) {
   await updateDoc(doc(db, 'patients', patientId), { owes: v > 0 });
   await audit('setOpeningDebt', 'patients', patientId, before?.balance ?? null, v);
 }
+
+// آخر اتصال بالمدين: { date, note }
+export const setDebtCall = (pid, debtCall) => updateDoc(doc(db, 'patients', pid), { debtCall });
 
 /* ---------- الدور ---------- */
 export const isInQueueToday = (pid) => queue.some((q) => q.patientId === pid && ['waiting', 'in', 'blocked'].includes(q.status));

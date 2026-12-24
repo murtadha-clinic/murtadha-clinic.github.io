@@ -1,5 +1,5 @@
 import { esc } from './format.js';
-import { searchPatients, watchPatients, getPatients, addToQueue, isInQueueToday, getFinance } from './data.js';
+import { searchPatients, nearPatients, watchPatients, getPatients, addToQueue, isInQueueToday, getFinance } from './data.js';
 import { fmtMoney } from './format.js';
 import { can, isDoctor } from './session.js';
 
@@ -58,12 +58,12 @@ export function patientPicker(container, onPick, { placeholder = 'ابحث با�
   const input = container.querySelector('input');
   const out = container.querySelector('.results');
   const draw = () => {
-    const res = searchPatients(input.value);
-    out.innerHTML = !input.value.trim() ? '' : res.length
-      ? res.map((p) => `<button type="button" class="pick" data-id="${p.id}">${avatar(p, 36)}
-          <span class="t">${esc(p.name)}<small>ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}${p.area ? ' · ' + esc(p.area) : ''}</small></span></button>`).join('')
-      : '<div class="muted" style="padding:8px">لا توجد نتائج</div>';
-    out.querySelectorAll('.pick').forEach((b) => (b.onclick = () => onPick(res.find((p) => p.id === b.dataset.id))));
+    const res = searchPatients(input.value), near = nearPatients(input.value);
+    const row = (p) => `<button type="button" class="pick" data-id="${p.id}">${avatar(p, 36)}
+          <span class="t"><span class="${p.owes ? 'owes' : ''}">${esc(p.name)}</span><small>ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}${p.area ? ' · ' + esc(p.area) : ''}</small></span></button>`;
+    out.innerHTML = !input.value.trim() ? '' : (res.map(row).join('') || '<div class="muted" style="padding:8px">لا توجد نتائج مطابقة</div>')
+      + (near.length ? `<div class="near">هل تقصد؟ (أسماء أو أرقام قريبة)</div>${near.map(row).join('')}` : '');
+    out.querySelectorAll('.pick').forEach((b) => (b.onclick = () => onPick([...res, ...near].find((p) => p.id === b.dataset.id))));
   };
   input.oninput = draw;
   const un = watchPatients(draw);

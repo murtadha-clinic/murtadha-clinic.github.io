@@ -31,5 +31,25 @@ await W.backfillWorkLog();
 assert.equal((await log('6')).length, 1);
 assert.ok(!JSON.stringify(await log('6')).includes('إبرة'));
 
+// البحث بأخطاء إملائية والتكرار
+const D = await load('data.js');
+const add = (id, name, phone = '') => setDoc(doc(db, 'patients', id), { name, phone, fileNo: Number(id), owes: false });
+await add('101', 'جعغر صادق مهدي', '07901112233'); await add('102', 'حسن فلاح كريم'); await add('103', 'عبدالله نوري');
+await new Promise((r) => { D.watchPatients((l) => l.some((p) => p.id === '103') && r()); });
+const near = (q) => D.nearPatients(q).map((p) => p.id), find = (q) => D.searchPatients(q).map((p) => p.id);
+assert.ok(!find('جعفر').includes('101')); assert.ok(near('جعفر').includes('101')); assert.ok(near('جعفر صادق').includes('101'));
+assert.ok(near('حسين فلاح').includes('102'));
+assert.ok(near('07901112333').includes('101')); assert.ok(near('07901121233').includes('101')); assert.ok(find('٠٧٩٠١١١٢٢٣٣').includes('101'));
+assert.ok(find('عبد الله نوري').includes('103'));
+assert.deepEqual(near('قيصر'), []); assert.deepEqual(near(''), []);
+const dup = (...a) => D.likelyDuplicates(...a).map((p) => p.id);
+assert.deepEqual(dup('جعفر صادق مهدي', []), ['101']); assert.deepEqual(dup('جعفر صادق عباس', []), []);
+assert.deepEqual(dup('شخص آخر', ['+964 790 111 2233']), ['101']); assert.deepEqual(dup('', ['']), []);
+
+// آخر دفعة
+assert.equal(await F.lastPaymentDate('102'), '');
+await F.recordPayment({ patientId: '102', amount: 1000 });
+assert.equal(await F.lastPaymentDate('102'), D.todayKey());
+
 console.log('كل الفحوص نجحت');
 process.exit(0);

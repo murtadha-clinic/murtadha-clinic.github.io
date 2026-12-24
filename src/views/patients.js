@@ -4,19 +4,38 @@ import { can, isDoctor } from '../session.js';
 import { go } from '../nav.js';
 import { esc, fmtMoney } from '../format.js';
 import { avatar, patientPicker } from '../ui.js';
-import { getPatients, watchPatients, keyToDisplay } from '../data.js';
+import { getPatients, watchPatients, keyToDisplay, normAr } from '../data.js';
 import { typeName } from '../ptypes.js';
 import { ic } from '../icons.js';
 import { backBar, knownRows } from './common.js';
 import { ST, SESSIONS } from './work.js';
 
-// بحث المرضى (الطبيب والاستقبال)
+// سجل المراجعين (الطبيب والاستقبال): بحث، ثم الكل حسب الأبجدية
 export function renderPatients(root) {
   const add = can('newPatients');
-  root.innerHTML = backBar('المرضى', add ? `<button class="btn" id="addp">${ic('plus', 18)} مريض جديد</button>` : '') + `<div class="page"><div class="card"><div id="pk"></div></div></div>`;
+  root.innerHTML = backBar('سجل المراجعين', add ? `<button class="btn" id="addp">${ic('plus', 18)} مريض جديد</button>` : '') + `<div class="page"><div class="card"><div id="pk"></div><div class="muted">الاسم الأحمر: عليه دين.</div></div><div id="reg"></div></div>`;
   root.querySelector('#back').onclick = () => go('');
   if (add) root.querySelector('#addp').onclick = () => go('new-patient');
-  return patientPicker(root.querySelector('#pk'), (p) => (go('patient/' + p.id)));
+  const reg = root.querySelector('#reg');
+  const u1 = patientPicker(root.querySelector('#pk'), (p) => go('patient/' + p.id), { focus: false });
+  const search = root.querySelector('#pk input');
+  search.addEventListener('input', () => (reg.hidden = !!search.value.trim()));
+  const u2 = watchPatients((list) => {
+    const groups = {}, years = {};
+    list.map((p) => [normAr(p.name), p]).sort((a, b) => a[0].localeCompare(b[0], 'ar')).forEach(([n, p]) => {
+      (groups[n[0] || '؟'] ||= []).push(p);
+      const y = (p.createdAt?.toDate ? p.createdAt.toDate() : new Date()).getFullYear();
+      years[y] = (years[y] || 0) + 1;
+    });
+    const letters = Object.keys(groups);
+    reg.innerHTML = `<div class="card"><div class="row"><div class="t"><b>عدد المراجعين المسجّلين</b></div><b style="font-size:22px">${list.length}</b></div>
+        ${Object.entries(years).reverse().map(([y, n]) => `<div class="row"><div class="t">الجدد سنة ${y}</div><b>${n}</b></div>`).join('')}</div>
+      <div class="letters">${letters.map((l, i) => `<button type="button" data-l="${i}">${esc(l)}</button>`).join('')}</div>
+      ${letters.map((l, i) => `<div class="card reg" id="l${i}"><h2>${esc(l)}</h2>${groups[l].map((p) => `<button type="button" class="row" data-go="patient/${p.id}">
+        <span class="t"><span class="${p.owes ? 'owes' : ''}">${esc(p.name)}</span><small>ملف ${p.fileNo} · <bdi dir="ltr">${esc(p.phone || p.whatsapp || '—')}</bdi>${p.area ? ' · ' + esc(p.area) : ''}</small></span>${ic('chevL', 18)}</button>`).join('')}</div>`).join('')}`;
+    reg.querySelectorAll('[data-l]').forEach((b) => (b.onclick = () => reg.querySelector('#l' + b.dataset.l).scrollIntoView({ behavior: 'smooth' })));
+  });
+  return () => { u1(); u2(); };
 }
 
 // ملف المريض عند الاستقبال: ما عُمل له والدين فقط. بلا كلف ولا دفعات ولا كمبلكيشن ولا تاريخ طبي

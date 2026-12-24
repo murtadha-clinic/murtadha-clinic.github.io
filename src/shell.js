@@ -8,7 +8,7 @@ import { avatar, modal, logoMark } from './ui.js';
 const ITEMS = {
   home: { label: 'الرئيسية', icon: 'home', path: '', match: [''] },
   queue: { label: 'الدور', icon: 'queue', path: 'queue', match: ['queue'] },
-  patients: { label: 'المرضى', icon: 'users', path: 'patients', match: ['patients', 'patient', 'work', 'medical'] },
+  patients: { label: 'سجل المراجعين', icon: 'users', path: 'patients', match: ['patients', 'patient', 'work', 'medical'] },
   appointments: { label: 'المواعيد', icon: 'calendar', path: 'appointments', match: ['appointments'] },
   inquiry: { label: 'الاستعلام', icon: 'search', path: 'inquiry', match: ['inquiry'], perm: 'inquiry' },
   messages: { label: 'الرسائل', icon: 'message', path: 'messages', match: ['messages'] },
@@ -24,9 +24,9 @@ const layout = () => {
   const ok = (k) => !ITEMS[k].perm || can(ITEMS[k].perm);
   const pick = (ks) => ks.filter(ok);
   return doctor
-    ? { rail: pick(['home', 'queue', 'patients', 'appointments', 'inquiry', 'messages', 'lab', 'accounts', 'reports', 'control']),
+    ? { rail: pick(['home', 'queue', 'appointments', 'patients', 'inquiry', 'messages', 'lab', 'accounts', 'reports', 'control']),
         tabs: ['home', 'queue', 'patients', 'appointments'], more: pick(['inquiry', 'messages', 'lab', 'accounts', 'reports', 'control']), cta: null }
-    : { rail: pick(['home', 'queue', 'patients', 'appointments', 'inquiry', 'messages']),
+    : { rail: pick(['home', 'queue', 'appointments', 'patients', 'inquiry', 'messages']),
         tabs: ['home', 'queue', ...(ok('newPatient') ? ['newPatient'] : []), 'appointments'], more: pick(['patients', 'inquiry', 'messages']), cta: ok('newPatient') ? 'newPatient' : null };
 };
 

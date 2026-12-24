@@ -1,21 +1,22 @@
 import { esc, fmtMoney } from '../format.js';
 import { ic } from '../icons.js';
-import { go } from '../nav.js';
+import { go, currentPath } from '../nav.js';
 import { confirmDlg } from '../ui.js';
 import { isDoctor } from '../session.js';
 import { todayKey, keyToDisplay } from '../data.js';
 import { CATEGORIES, rangeFor, shiftAnchor, getPaymentsRange, getExpensesRange, getLabRange, addExpense, deleteExpense } from '../accounts.js';
 import { STAGES } from '../lab.js';
-import { getPatients } from '../data.js';
+import { getPatients, watchPatients } from '../data.js';
 import { modal, toast } from '../ui.js';
 import { backBar } from './common.js';
+import { renderDebts } from './debts.js';
 
 export function renderAccounts(root) {
   if (!isDoctor()) { go(''); return; }
-  let tab = 'income', anchor = todayKey();
+  let tab = currentPath().endsWith('/debts') ? 'debts' : 'income', anchor = todayKey(), turn = 0;
   root.innerHTML = backBar('الحسابات') + `<div class="page">
     <div class="seg" style="margin-bottom:12px">
-      ${[['income', 'الواردات'], ['expenses', 'المصاريف']].map(([v, t]) => `<label><input type="radio" name="t" value="${v}" ${v === tab ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+      ${[['income', 'الواردات'], ['expenses', 'المصاريف'], ['debts', 'الديون']].map(([v, t]) => `<label><input type="radio" name="t" value="${v}" ${v === tab ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
     <div class="card daynav"><button class="iconbtn" id="pv" aria-label="السابق">${ic('chevR', 20)}</button><div class="t"><b id="mlbl"></b></div><button class="iconbtn" id="nx" aria-label="التالي">${ic('chevL', 20)}</button></div>
     <div id="body"></div></div>`;
   root.querySelector('#back').onclick = () => (go(''));
@@ -24,12 +25,16 @@ export function renderAccounts(root) {
   root.querySelector('#pv').onclick = () => { anchor = shiftAnchor('monthly', anchor, -1); load(); };
 
   const load = async () => {
+    const my = ++turn; // تبديل التبويب أثناء التحميل: تُهمل النتيجة القديمة
+    root.querySelector('.daynav').hidden = tab === 'debts';
     const { from, to } = rangeFor('monthly', anchor);
     root.querySelector('#mlbl').textContent = `${from.slice(5, 7)}/${from.slice(0, 4)}`;
     const box = root.querySelector('#body'); box.innerHTML = '<div class="muted">…</div>';
     const names = Object.fromEntries(getPatients().map((p) => [p.id, p.name]));
+    if (tab === 'debts') return renderDebts(box, () => my === turn);
     if (tab === 'income') {
       const pays = (await getPaymentsRange(from, to)).sort((a, b) => b.date.localeCompare(a.date));
+      if (my !== turn) return;
       const work = pays.filter((p) => p.kind !== 'consult').reduce((s, p) => s + p.amount, 0);
       const cons = pays.filter((p) => p.kind === 'consult').reduce((s, p) => s + p.amount, 0);
       box.innerHTML = `<div class="card"><div class="row"><div class="t">أعمال</div><b>${fmtMoney(work)}</b></div>
@@ -39,6 +44,7 @@ export function renderAccounts(root) {
           <small>${keyToDisplay(p.date)} · ${p.kind === 'consult' ? 'كشفية' : 'عمل'} · ${p.method === 'cash' ? 'نقدي' : 'إلكتروني ' + esc(p.receiptNo)}</small></div><b>${fmtMoney(p.amount)}</b></div>`).join('') || '<div class="muted">لا توجد واردات.</div>'}</div>`;
     } else if (tab === 'expenses') {
       const ex = (await getExpensesRange(from, to)).filter((e) => !e.void).sort((a, b) => b.date.localeCompare(a.date));
+      if (my !== turn) return;
       const total = ex.reduce((s, e) => s + e.amount, 0);
       const byCat = {};
       ex.forEach((e) => (byCat[e.category] = (byCat[e.category] || 0) + e.amount));
@@ -63,5 +69,8 @@ export function renderAccounts(root) {
       });
     }
   };
+  let ready = getPatients().length > 0;
+  const un = watchPatients(() => { if (!ready) { ready = true; load(); } }); // الأسماء تصل بعد فتح الصفحة مباشرة
   load();
+  return () => { turn++; un(); };
 }

@@ -298,3 +298,14 @@ label.comp-f input { background: #fff3a8; border-color: #e0b800; }
 .tm { min-width: 70px; white-space: nowrap; }
 .time12 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
 .time12 select { width: 100%; min-height: 48px; padding: 8px; border: 1px solid var(--line-2); border-radius: 13px; background: var(--surface); font-size: 16px; color: var(--ink); }
+
+/* سجل المراجعين والديون */
+.owes { color: var(--bad); font-weight: 600; }
+.near { margin: 12px 0 4px; padding: 6px 10px; border-radius: 10px; background: var(--warn-bg); color: #6d4a00; font-size: 13.5px; font-weight: 600; }
+.letters { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 0; margin-bottom: 8px; background: var(--bg); }
+.letters button { min-width: 36px; min-height: 36px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--brand); font-weight: 600; cursor: pointer; }
+.reg { content-visibility: auto; contain-intrinsic-size: auto 300px; scroll-margin-top: 100px; }
+.reg button.row { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: start; cursor: pointer; }
+.daynav[hidden] { display: none; }
+.debt { flex-wrap: wrap; }
+.debt .acts { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }

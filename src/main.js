@@ -52,8 +52,8 @@ function route(view) {
 
 let ranRecurring = false, ranBackfill = false;
 let lastSig = '';
-// شاشات فيها إدخال جارٍ: لا تُعاد رسمها عند تغيّر الإعدادات فقط
-const STICKY = new Set(['work']);
+// شاشات فيها إدخال جارٍ أو تبويب مفتوح: لا تُعاد رسمها عند تغيّر الإعدادات فقط
+const STICKY = new Set(['work', 'accounts']);
 function render() {
   if (configured && state.status === 'ready' && cleanup) {
     const path = currentPath();
