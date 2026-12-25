@@ -41,11 +41,11 @@ export function openPaymentSheet({ patient, procedure, left, onDone }) {
       const d = await getPatientDebt(patient.id);
       toast(`سُجّل الباقي ديناً — إجمالي الدين ${fmtMoney(d)}`, 4000); close(); onDone?.();
     });
-    el.querySelector('#cost').onclick = () => { close(); openCostChange({ procedure, left, onDone }); };
+    el.querySelector('#cost').onclick = () => { close(); openCostChange({ procedure, left }); };
   });
 }
 
-export function openCostChange({ procedure, left, onDone }) {
+export function openCostChange({ procedure, left }) {
   modal(`<h2>تغيير الكلفة</h2>
     <div class="muted">الكلفة الأولية: ${fmtMoney(procedure.agreedCost)}</div>
     <label class="f">الكلفة الجديدة<input id="nc" type="number" min="0" inputmode="numeric" value="${procedure.agreedCost}"></label>
@@ -56,7 +56,7 @@ export function openCostChange({ procedure, left, onDone }) {
       const nc = Number(el.querySelector('#nc').value), n = Number(el.querySelector('#cnt').value);
       if (!(nc >= 0)) return (el.querySelector('#err').textContent = 'كلفة غير صحيحة');
       await changeCost(procedure.id, nc, n > 0 ? splitInstallments(Math.max(0, nc - paidOf(procedure, left)), n) : null);
-      toast('تم تحديث الكلفة'); close(); onDone?.();
+      toast('تم تحديث الكلفة'); close();
     });
   });
 }

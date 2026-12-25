@@ -54,9 +54,9 @@ export function renderHome(root) {
       <div class="hi">${greeting()}${name ? '، ' + (doctor ? 'د. ' : '') + esc(name) : ''}</div>
       <div class="dt">${keyToDisplay(todayKey())}</div>
       <div class="stats">
-        <div class="stat"><b id="s-wait">–</b><span>ينتظرون الآن</span></div>
-        <div class="stat"><b id="s-appt">–</b><span>مواعيد اليوم</span></div>
-        <div class="stat" id="s-3"><b id="s-third">–</b><span>${doctor ? 'بانتظار موافقتك' : 'عند الطبيب'}</span></div>
+        <button type="button" class="stat" data-go="queue"><b id="s-wait">–</b><span>ينتظرون الآن</span></button>
+        <button type="button" class="stat" data-go="appointments"><b id="s-appt">–</b><span>مواعيد اليوم</span></button>
+        <button type="button" class="stat" id="s-3" data-go="queue"><b id="s-third">–</b><span>${doctor ? 'بانتظار موافقتك' : 'عند الطبيب'}</span></button>
       </div>
     </section>
     <div class="wrap">

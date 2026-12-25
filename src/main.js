@@ -1,7 +1,7 @@
 import './style.css';
 import { configured } from './firebase.js';
 import { state, subscribe, startSession, can, isDoctor } from './session.js';
-import { resetData } from './data.js';
+import { resetData, todayKey, getPatients } from './data.js';
 import { currentPath, startNav } from './nav.js';
 import { mountShell } from './shell.js';
 import { renderLogin, renderSetup, renderClosed, renderNoConfig, renderLoading } from './views/auth.js';
@@ -13,6 +13,7 @@ import { renderQueue } from './views/queue.js';
 import { renderAppointments } from './views/appointments.js';
 import { renderInquiry } from './views/inquiry.js';
 import { renderMessages, contactPatient } from './views/messages.js';
+import { openBooking } from './views/booking.js';
 import { renderPatients } from './views/patients.js';
 import { renderPatientFile } from './views/patientfile.js';
 import { renderWork } from './views/work.js';
@@ -89,9 +90,20 @@ function render() {
 }
 
 document.addEventListener('click', (e) => {
+  const pid = e.target.closest?.('[data-book]')?.dataset.book;
+  if (pid) return openBooking({ patient: getPatients().find((p) => p.id === pid) });
   const b = e.target.closest?.('[data-chat],[data-call]');
-  if (b) guard(b, () => contactPatient(b.dataset.chat || b.dataset.call, !!b.dataset.call));
+  if (b) guard(b, () => contactPatient(b.dataset.chat || b.dataset.call, !!b.dataset.call, b.dataset.from));
 });
+
+// التطبيق مفتوح من أمس: شاشات «اليوم» تنتقل لليوم الجديد وحدها
+let shownDay = todayKey();
+const newDay = () => {
+  if (todayKey() === shownDay || document.querySelector('.overlay') || !['', 'queue', 'appointments', 'inquiry', 'messages'].includes(currentPath())) return;
+  shownDay = todayKey(); render();
+};
+setInterval(newDay, 60000);
+document.addEventListener('visibilitychange', newDay);
 
 // شبكة أمان: أي عملية فشلت ولم تُعالَج بمكانها لا تمر بصمت
 window.addEventListener('unhandledrejection', (e) => toastErr(errText(e.reason)));

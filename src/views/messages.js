@@ -1,6 +1,6 @@
 import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
-import { state, isDoctor } from '../session.js';
+import { state, isDoctor, can } from '../session.js';
 import { todayKey, addDays, keyToDisplay, watchAppointments, setAppointment, getPrivatePhone, nextAppointment, watchPatients, getPatients } from '../data.js';
 import { openChat, modal, guard, toast, toastErr } from '../ui.js';
 import { ic } from '../icons.js';
@@ -21,10 +21,10 @@ export async function sendReminder(a, phone) {
 }
 
 // ضغطة «واتساب» (أو «اتصال» لرقم خاص) على مريض
-export async function contactPatient(pid, call) {
+export async function contactPatient(pid, call, from) {
   const p = getPatients().find((x) => x.id === pid);
-  if (!p || !isDoctor()) return;
-  const num = (call ? p.phone || p.whatsapp : p.whatsapp || p.phone) || await getPrivatePhone(pid);
+  if (!p || !(call ? isDoctor() : can('whatsapp'))) return;
+  const num = (call ? p.phone || p.whatsapp : p.whatsapp || p.phone) || (isDoctor() ? await getPrivatePhone(pid) : '');
   if (!num) return toastErr('لا يوجد رقم مسجّل. أضفه من «تعديل الملف».');
   if (call) { location.href = telHref(num); return; }
   modal(`<h2>واتساب: ${esc(p.name)}</h2>
@@ -44,7 +44,7 @@ export async function contactPatient(pid, call) {
       close(); openChat(num, text);
     };
     if (!waSettings().enabled) { $('#w-note').textContent = 'التذكيرات متوقفة من لوحة التحكم.'; return; }
-    nextAppointment(pid).then((a) => {
+    nextAppointment(pid, from).then((a) => {
       $('#w-note').textContent = a ? `موعده ${keyToDisplay(a.date)} الساعة ${fmt12(a.time)}${a.reminderSentAt ? ' · سبق تذكيره' : ''}` : 'لا يوجد موعد محجوز.';
       $('#w-rem').disabled = !a;
       $('#w-rem').onclick = () => { close(); sendReminder(a, num); };
@@ -55,11 +55,11 @@ export async function contactPatient(pid, call) {
 export function renderMessages(root) {
   const wa = waSettings();
   root.innerHTML = backBar(isDoctor() ? 'الرسائل' : 'تذكير المواعيد') + `<div class="page">
-    ${wa.enabled || !isDoctor() ? '' : '<div class="banner">تذكيرات واتساب متوقفة من لوحة التحكم.</div>'}
+    ${wa.enabled || !can('whatsapp') ? '' : '<div class="banner">تذكيرات واتساب متوقفة من لوحة التحكم.</div>'}
     <div class="card"><label class="f">مواعيد يوم
       <select id="when">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === +wa.daysBefore ? 'selected' : ''}>${['اليوم', 'غداً', 'بعد يومين', 'بعد 3 أيام'][n]}</option>`).join('')}</select></label>
       <div id="list" class="muted">…</div>
-      ${isDoctor() ? '<p class="muted">يفتح واتساب الأعمال برسالة جاهزة، وتضغط إرسال.</p>' : `<p class="muted">اتصل بالمريض وذكّره بموعده، ثم اضغط «ذكّرته».</p>${clinicLine()}`}</div></div>`;
+      ${isDoctor() ? '<p class="muted">يفتح واتساب الأعمال برسالة جاهزة، وتضغط إرسال.</p>' : `<p class="muted">اتصل بالمريض وذكّره بموعده، ثم اضغط «ذكّرته».${can('whatsapp') ? ' أو اضغط «واتساب» لإرسال رسالة جاهزة.' : ''}</p>${clinicLine()}`}</div></div>`;
   root.querySelector('#back').onclick = () => (go(''));
 
   const noPhone = (a) => {
@@ -81,7 +81,7 @@ export function renderMessages(root) {
       root.querySelector('#list').innerHTML = rows.length ? rows.map((a) => `
         <div class="row"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}${phones[a.id] ? `<small dir="ltr">${esc(phones[a.id])}</small>` : noPhone(a)}</div>
           ${a.reminderSentAt ? `<span class="badge ok">${ic('check', 14)} تم التذكير</span>` : ''}
-          ${phones[a.id] && !isDoctor() ? `<div class="acts">${callBtn(phones[a.id])}${a.reminderSentAt ? '' : `<button class="btn ghost" data-told="${a.id}">ذكّرته</button>`}</div>`
+          ${phones[a.id] && !isDoctor() ? `<div class="acts">${callBtn(phones[a.id])}${can('whatsapp') ? `<button class="btn green" data-id="${a.id}" ${wa.enabled ? '' : 'disabled'}>واتساب</button>` : ''}${a.reminderSentAt ? '' : `<button class="btn ghost" data-told="${a.id}">ذكّرته</button>`}</div>`
             : phones[a.id] ? `<button class="btn green" data-id="${a.id}" ${wa.enabled ? '' : 'disabled'}>واتساب</button>`
             : isDoctor() ? `<button class="btn ghost" data-go="patient/${a.patientId}">فتح الملف</button>`
             : a.reminderSentAt ? '' : a.doctorNotify ? '<span class="badge warn">أُبلغ الطبيب</span>'

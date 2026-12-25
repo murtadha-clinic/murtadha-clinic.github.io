@@ -7,7 +7,7 @@ import { esc, fmtMoney } from './format.js';
 import { ic } from './icons.js';
 
 const FILLINGS = [
-  ['root-rct', 'RCT'],
+  ['root-rct', '1RCT'],
   ['lc-endo-screw', 'حشوة ضوئية تحتها اندو مع سكرو'],
   ['lc-endo-post', 'حشوة ضوئية تحتها اندو مع وتد'],
   ['am-endo-screw', 'حشوة معدنية تحتها اندو مع سكرو'],
@@ -17,12 +17,14 @@ const FILLINGS = [
 ].map(([id, name]) => ({ id, name, price: 0, lab: false }));
 
 // الاسم القديم محفوظ بأعمال وقوائم سابقة: يُعرض بالاسم الجديد
-export const renamed = (name) => (name === 'حشوة جذر RCT' ? 'RCT' : name);
+export const renamed = (name) => (/^(حشوة جذر )?RCT$/.test(name || '') ? '1RCT' : name);
 
 // التمييز بالاسم حتى يشمل ما يضيفه الطبيب بنفسه: المعدنية أسود، الضوئية أزرق، وRCT لها جلسات
 export const fillClass = (name) => (/معدني/.test(name || '') ? 'metal' : /ضوئي/.test(name || '') ? 'light' : '');
 export const isRct = (name) => /RCT/i.test(name || '');
-export const typeName = (name) => `<span class="${fillClass(name)}">${esc(name)}</span>`;
+export const typeName = (name) => `<span class="${fillClass(name)}">${esc(renamed(name))}</span>`;
+// أعمال تُعرض بعد تسديدها نافذة الجلسة القادمة: كل الحشوات والتنظيف
+export const needsNext = (name) => isRct(name) || /حشو|تنظيف/.test(name || '');
 
 export const DEFAULT_TYPES = [
   ...FILLINGS,

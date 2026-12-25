@@ -20,7 +20,7 @@ await F.setSession(id, 1, { date: '2026-12-01', note: 'ج1' });
 await W.syncWorkLog('7');
 const [x] = await log('7');
 assert.deepEqual(Object.keys(x), ['date', 'notes', 'sessions', 'status', 'teeth', 'type']);
-assert.equal(x.type, 'RCT'); assert.equal(x.status, 'started'); assert.equal(x.sessions[0].note, 'ج1');
+assert.equal(x.type, '1RCT'); assert.equal(x.status, 'started'); assert.equal(x.sessions[0].note, 'ج1');
 assert.ok(!/سر|98765/.test(JSON.stringify(x)));
 await F.deleteProcedure(id); await W.syncWorkLog('7');
 assert.deepEqual(await log('7'), []);
@@ -121,12 +121,28 @@ assert.match(btns('doctor', { phone: '٠٧٧٠ ١' }), /tel:07701"[^]*data-chat=
 assert.ok(!/data-chat|واتساب/.test(btns('reception', { whatsapp: '0770' }))); assert.match(btns('reception', { whatsapp: '0770' }), /tel:0770/);
 assert.equal(btns('reception', { phonePrivate: true }), ''); assert.equal(btns('doctor', {}), '');
 state.profile = { role: 'reception' }; assert.equal(await U.openChat('0770', 'x'), false);
+const keep = state.settings; state.settings = { permissions: { whatsapp: true } }; // الطبيب سمح للاستقبال
+assert.match(btns('reception', { whatsapp: '0770' }), /data-chat="9"/); assert.equal(btns('reception', { phonePrivate: true }), ''); state.settings = keep;
 
 // أقرب موعد: يتجاوز الملغى والفائت
 const ap = (id, date, status, time = '10:00') => setDoc(doc(db, 'appointments', id), { patientId: '102', date, time, status });
 assert.equal(await D.nextAppointment('102'), undefined);
 await ap('n1', yest, 'booked'); await ap('n2', D.addDays(D.todayKey(), 1), 'cancelled'); await ap('n3', D.addDays(D.todayKey(), 9), 'booked'); await ap('n4', D.addDays(D.todayKey(), 3), 'booked');
 assert.equal((await D.nextAppointment('102')).id, 'n4');
+
+// التقويم: الشهر يحسب مواعيده فقط، والخميس عطلة، والموعد الدوري لا يقع عليه
+state.profile = { role: 'doctor' };
+const month = (ym) => new Promise((r) => { const un = D.watchMonth(ym, (l) => { r(l.map((a) => a.id)); setTimeout(() => un?.()); }); });
+await ap('m1', '2031-01-31', 'booked'); await ap('m2', '2031-02-01', 'booked'); await ap('m3', '2031-02-28', 'booked', '09:00'); await ap('m4', '2031-03-01', 'booked');
+assert.deepEqual(await month('2031-02'), ['m3', 'm2']);
+assert.deepEqual(['2026-12-30', '2026-12-31', '2027-01-01'].map(D.isOff), [false, true, false]);
+await setDoc(doc(db, 'appointments', 'rec2'), { patientId: '101', patientName: 'س', date: '2026-11-30', time: '10:00', type: 'scheduled', recurrence: '1', status: 'booked' });
+assert.equal(await D.arriveAppointment({ id: 'rec2', ...(await get('appointments', 'rec2')), date: '2026-10-31', recurrence: '2' }), '2026-12-30');
+
+const P = await load('ptypes.js'), B = await load('views/booking.js');
+assert.deepEqual(['RCT', 'حشوة جذر RCT', '1RCT', 'قلع'].map(P.renamed), ['1RCT', '1RCT', '1RCT', 'قلع']);
+assert.deepEqual(P.DEFAULT_TYPES.filter((t) => !P.needsNext(t.name)).map((t) => t.id), ['extract', 'crown', 'bridge', 'denture', 'aligner', 'ortho', 'whiten', 'consult']);
+assert.deepEqual([B.suggestTime([], '16:00'), B.suggestTime(['10:00', '16:30'], '09:00'), B.suggestTime(['23:50'], '09:00')], ['16:00', '17:00', '23:55']);
 
 console.log('كل الفحوص نجحت');
 process.exit(0);

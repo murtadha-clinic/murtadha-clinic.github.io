@@ -8,9 +8,10 @@ import { addProcedure, watchProcedures, startProcedure, finishProcedure, setPend
 import { openConsent } from '../consent.js';
 import { openPaymentSheet, openCostChange } from './paysheet.js';
 import { createLabOrder, isLabType } from '../lab.js';
-import { getTypes, fillClass, isRct, typeName, quickAddType, openTypesManager } from '../ptypes.js';
+import { getTypes, fillClass, isRct, needsNext, typeName, quickAddType, openTypesManager } from '../ptypes.js';
 import { ic } from '../icons.js';
-import { backBar, balanceText } from './common.js';
+import { offerNext } from './booking.js';
+import { backBar, balanceText, bookBtn } from './common.js';
 import { syncWorkLog } from '../worklog.js';
 
 export const ST = { planned: ['مخطط', 'warn'], started: ['قيد العمل', ''], done: ['انتهى', 'ok'] };
@@ -91,6 +92,7 @@ export function renderWork(root, pid) {
       <div class="acts">
         ${x.status === 'started' ? `<button class="btn green" data-a="fin" data-id="${x.id}">انتهى</button>` : ''}
         ${x.status !== 'planned' ? `<button class="btn" data-a="pay" data-id="${x.id}">دفع</button>` : ''}
+        ${x.status === 'started' && needsNext(x.type) ? bookBtn(pid) : ''}
         <button class="iconbtn" data-a="edit" data-id="${x.id}" aria-label="تعديل" title="تعديل" style="width:38px;height:38px">${ic('pen', 17)}</button>
         <button class="iconbtn" data-a="del" data-id="${x.id}" aria-label="حذف" title="حذف" style="width:38px;height:38px;color:var(--bad)">${ic('x', 17)}</button></div></div>`;
 
@@ -221,8 +223,8 @@ export function renderWork(root, pid) {
       const a = b.dataset.a;
       if (a === 'fin') {
         await finishProcedure(x.id);
-        if (payAfter && root.querySelector('#body')) openPaymentSheet({ patient: patient(), procedure: { ...x, status: 'done' }, left: left[x.id] });
-      } else if (a === 'pay') openPaymentSheet({ patient: patient(), procedure: x, left: left[x.id] });
+        if (payAfter && root.querySelector('#body')) openPaymentSheet({ patient: patient(), procedure: { ...x, status: 'done' }, left: left[x.id], onDone: () => offerNext(pid, x.type) });
+      } else if (a === 'pay') openPaymentSheet({ patient: patient(), procedure: x, left: left[x.id], onDone: () => offerNext(pid, x.type) });
       else if (a === 'edit') openEdit(x);
       else if (a === 'del') await askDelete(x);
       else if (a === 'restore') { await restoreProcedure(x.id); toast('تم الاسترجاع'); }

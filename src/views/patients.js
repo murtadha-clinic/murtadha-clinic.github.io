@@ -5,7 +5,7 @@ import { avatar, patientPicker } from '../ui.js';
 import { getPatients, watchPatients, watchFinance, keyToDisplay, normAr } from '../data.js';
 import { typeName } from '../ptypes.js';
 import { ic } from '../icons.js';
-import { backBar, knownRows, contactBtns, clinicLine } from './common.js';
+import { backBar, knownRows, contactBtns, clinicLine, bookBtn } from './common.js';
 import { ST, SESSIONS } from './work.js';
 
 // سجل المراجعين (الطبيب والاستقبال): بحث، ثم الكل حسب الأبجدية
@@ -47,7 +47,7 @@ export function renderPatientInfo(root, id) {
       <div class="card" style="display:flex;gap:14px;align-items:center">${avatar(p, 64)}
         <div class="t" style="flex:1;min-width:0"><h2 style="margin:0">${esc(p.name)}</h2>
           <div class="muted">${['ملف ' + p.fileNo, p.gender, age, p.area, p.landmark && 'قرب ' + p.landmark].filter(Boolean).map(esc).join(' · ')}</div>
-          <div class="muted">${nums.length ? nums.map((n) => `<bdi dir="ltr">${esc(n)}</bdi>`).join(' · ') : p.phonePrivate ? 'الرقم عند الطبيب' : 'بلا رقم هاتف'}</div>${contactBtns(p)}</div></div>
+          <div class="muted">${nums.length ? nums.map((n) => `<bdi dir="ltr">${esc(n)}</bdi>`).join(' · ') : p.phonePrivate ? 'الرقم عند الطبيب' : 'بلا رقم هاتف'}</div>${contactBtns(p)}<div class="acts">${bookBtn(id)}</div></div></div>
       ${p.owes ? `<div class="alertbar">${ic('wallet', 20)}<span>عليه دين${debt ? ': ' + fmtMoney(debt) : ''}</span></div>` : '<div class="card muted">لا يوجد عليه دين.</div>'}
       ${knownRows(p) ? `<div class="card"><h2>${ic('users', 20)}أشخاص معروفون لدينا</h2>${knownRows(p)}</div>` : ''}
       ${p.pendingWork ? `<div class="card"><h2>ما لم يُنجز</h2><div>${esc(p.pendingWork)}</div></div>` : ''}

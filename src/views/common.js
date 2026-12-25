@@ -1,18 +1,21 @@
 import { esc, latin, fmtTime, fmtMoney } from '../format.js';
 import { getPatients } from '../data.js';
 import { ic } from '../icons.js';
-import { state, isDoctor } from '../session.js';
+import { state, isDoctor, can } from '../session.js';
 
 export const telHref = (raw) => 'tel:' + latin(raw).replace(/[^\d+]/g, '');
 export const callBtn = (num) => `<a class="btn" href="${telHref(num)}">${ic('phone', 17)} اتصال</a>`;
 
-// أزرار التواصل حسب الحساب: الاستقبال اتصال فقط، والطبيب اتصال وواتساب. الرقم الخاص يُجلب عند الضغط (main.js)
-export function contactBtns(p) {
+// أزرار التواصل حسب الحساب: اتصال للكل، وواتساب للطبيب وللاستقبال إذا سمح الطبيب. الرقم الخاص يُجلب عند الضغط (main.js)
+// from: يوم الموعد الذي يُذكَّر به من صفحة المواعيد، وبدونه أقرب موعد
+export function contactBtns(p, from = '') {
   const num = p.phone || p.whatsapp;
   if (!num && !(isDoctor() && p.phonePrivate)) return '';
   return `<div class="acts">${num ? callBtn(num) : `<button type="button" class="btn" data-call="${p.id}">${ic('phone', 17)} اتصال</button>`}
-    ${isDoctor() ? `<button type="button" class="btn green" data-chat="${p.id}">${ic('message', 17)} واتساب</button>` : ''}</div>`;
+    ${can('whatsapp') ? `<button type="button" class="btn green" data-chat="${p.id}" data-from="${from}">${ic('message', 17)} واتساب</button>` : ''}</div>`;
 }
+
+export const bookBtn = (pid) => (can('createAppointment') ? `<button type="button" class="btn ghost" data-book="${pid}">${ic('calendar', 17)} حجز موعد</button>` : '');
 
 export const clinicLine = () => (state.settings?.clinicPhone ? `<div class="muted">الاتصال من خط العيادة <bdi dir="ltr">${esc(state.settings.clinicPhone)}</bdi></div>` : '');
 

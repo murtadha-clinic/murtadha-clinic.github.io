@@ -210,14 +210,14 @@ export function chatUrl(raw, text, ua = navigator.userAgent, touch = navigator.m
   return `https://web.whatsapp.com/${q}`;
 }
 
-// المنفذ الوحيد لواتساب بالتطبيق، وللطبيب فقط. يرجع true إذا فُتحت المحادثة
+// المنفذ الوحيد لواتساب بالتطبيق، وللطبيب ومن سمح له. يرجع true إذا فُتحت المحادثة
 let webOk = false;
 export async function openChat(raw, text = '') {
-  if (!isDoctor()) return false;
+  if (!can('whatsapp')) return false;
   const url = chatUrl(raw, text);
   if (!DEMO) {
     if (!url.startsWith('https:')) { location.href = url; return true; }
-    // الحاسبة لا تعرف أي رقم مربوط، فيُسأل الطبيب مرة عند كل فتح للتطبيق
+    // الحاسبة لا تعرف أي رقم مربوط، فيُسأل المستخدم مرة عند كل فتح للتطبيق
     if (!webOk && !await confirmDlg('هل واتساب ويب على هذه الحاسبة مربوط بخط العيادة؟')) return false;
     webOk = true;
     window.open(url, '_blank'); return true;

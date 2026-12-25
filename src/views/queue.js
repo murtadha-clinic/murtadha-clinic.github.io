@@ -3,6 +3,7 @@ import { go } from '../nav.js';
 import { isDoctor, can } from '../session.js';
 import { chargeUnpaidConsult } from '../finance.js';
 import { openReceive } from './receive.js';
+import { offerNext } from './booking.js';
 import { watchQueue, watchPatients, setQueueStatus, setQueuePriority, decideQueue, getPatients } from '../data.js';
 import { avatar, modal, patientPicker, handleArrival, guard } from '../ui.js';
 import { backBar, fmtArrival } from './common.js';
@@ -55,7 +56,7 @@ export function renderQueue(root) {
       if (a === 'enter') { await setQueueStatus(id, 'in'); go('patient/' + p); }
       else if (a === 'open') go('patient/' + p);
       else if (a === 'done') { await chargeUnpaidConsult(p); await setQueueStatus(id, 'done'); } // الكشفية أولاً: إن فشلت لا تنتهي الزيارة بلا تسجيلها
-      else if (a === 'pay') await openReceive({ patient: pats[p] || { id: p, name: x_name(p) } });
+      else if (a === 'pay') await openReceive({ patient: pats[p] || { id: p, name: x_name(p) }, onDone: () => offerNext(p) });
       else if (a === 'ok') await decideQueue(id, true);
       else if (a === 'no') await decideQueue(id, false);
       else if (a === 'prio') await setQueuePriority(id, Number(v));

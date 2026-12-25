@@ -11,6 +11,8 @@ export const dateKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth(
 export const keyToDisplay = (k) => { const [y, m, d] = k.split('-'); return `${d}/${m}/${y}`; };
 export const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dateKey(new Date(y, m - 1, d + n)); };
 export const todayKey = () => dateKey();
+// الخميس عطلة العيادة
+export const isOff = (key) => new Date(key + 'T12:00').getDay() === 4;
 // نفس اليوم بعد n شهر (31 → آخر يوم بالشهر القصير)
 export const addMonths = (key, n) => {
   const [y, m, d] = key.split('-').map(Number);
@@ -258,7 +260,8 @@ export const setAppointment = (id, patch) => updateDoc(doc(db, 'appointments', i
 
 // «وصل»: والموعد الدوري يُحجز له الموعد القادم معه. ترجع تاريخ الموعد القادم إن وُجد
 export async function arriveAppointment(a) {
-  const next = a.recurrence && can('createAppointment') ? addMonths(a.date, Number(a.recurrence)) : null;
+  let next = a.recurrence && can('createAppointment') ? addMonths(a.date, Number(a.recurrence)) : null;
+  if (next && isOff(next)) next = addDays(next, -1);
   const batch = writeBatch(db);
   batch.update(doc(db, 'appointments', a.id), { status: 'arrived' });
   if (next) batch.set(doc(collection(db, 'appointments')), {
@@ -274,12 +277,18 @@ export function watchAppointments(date, fn) {
     fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
   }, () => fn([]));
 }
-// أقرب موعد محجوز لم يفت وقته
-export async function nextAppointment(pid) {
-  const now = new Date(), t = `${todayKey()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+// أقرب موعد محجوز لم يفت وقته، أو ابتداءً من يوم from
+export async function nextAppointment(pid, from) {
+  const now = new Date(), t = from || `${todayKey()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const at = (a) => `${a.date} ${a.time || '23:59'}`;
   const s = await getDocs(query(collection(db, 'appointments'), where('patientId', '==', pid)));
   return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && at(a) >= t).sort((a, b) => at(a).localeCompare(at(b)))[0];
+}
+// مواعيد شهر كامل (ym = 2026-12) للتقويم. null = تعذر التحميل
+export function watchMonth(ym, fn) {
+  return onSnapshot(query(collection(db, 'appointments'), where('date', '>=', ym + '-01'), where('date', '<=', ym + '-31')), (s) => {
+    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
+  }, () => fn(null));
 }
 // تذكيرات طلب الاستقبال من الطبيب إرسالها (مريض رقمه عند الطبيب فقط)
 export function watchDoctorReminders(fn) {

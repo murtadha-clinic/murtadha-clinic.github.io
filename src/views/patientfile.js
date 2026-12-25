@@ -14,7 +14,8 @@ import { viewPdf } from '../consent.js';
 import { openPatientEdit } from './patientedit.js';
 import { typeName } from '../ptypes.js';
 import { openReceive } from './receive.js';
-import { backBar, knownRows, balanceText, contactBtns } from './common.js';
+import { offerNext } from './booking.js';
+import { backBar, knownRows, balanceText, contactBtns, bookBtn } from './common.js';
 import { renderPatientInfo } from './patients.js';
 import { syncWorkLog } from '../worklog.js';
 
@@ -46,7 +47,7 @@ export function renderPatientFile(root, id) {
           ${S.privPhone ? `<div class="muted">${ic('shield', 15)} رقم خاص بالطبيب: <span dir="ltr" style="display:inline-block">${esc(S.privPhone)}</span></div>`
             : p.phonePrivate ? `<div class="muted">${ic('shield', 15)} يريد إعطاء رقمه للطبيب فقط. سجّله من «تعديل الملف».</div>` : ''}
           ${contactBtns(p)}
-          <button class="btn ghost" id="editp" style="margin-top:8px">${ic('pen', 17)} تعديل الملف</button></div>
+          <div class="acts">${bookBtn(id)}<button class="btn ghost" id="editp">${ic('pen', 17)} تعديل الملف</button></div></div>
         <div style="text-align:center"><div class="muted" style="font-size:12px">${esc(state.settings?.doctorName || 'الطبيب')}</div>${consult}</div></div>
       ${S.med === null ? `<div class="alertbar">${ic('alert', 20)}<span>تعذر تحميل التاريخ الطبي. قد توجد أمراض معدية أو حساسية لا تظهر هنا. افتح «التاريخ الطبي» أو أعد فتح الملف قبل العمل.</span></div>` : ''}
       ${S.med?.infectious?.length ? `<div class="alertbar">${ic('alert', 20)}<div>تنبيه: يلزم اتخاذ إجراءات خاصة<ul>${PROTOCOL.map((x) => `<li>${x}</li>`).join('')}</ul></div></div>` : ''}
@@ -86,7 +87,7 @@ export function renderPatientFile(root, id) {
     });
     root.querySelector('#work').onclick = () => (go('work/' + id));
     root.querySelector('#med').onclick = () => (go('medical/' + id));
-    root.querySelector('#recv').onclick = (e) => guard(e.currentTarget, () => openReceive({ patient: p }));
+    root.querySelector('#recv').onclick = (e) => guard(e.currentTarget, () => openReceive({ patient: p, onDone: () => offerNext(id) }));
     root.querySelector('#debt').onclick = (e) => guard(e.currentTarget, async () => {
       const v = await promptDlg('مبلغ الدين الحالي بالدينار (0 لإلغاء الدين):', S.fin?.balance >= 0 ? String(S.fin.balance) : '', parseMoney, 'اكتب المبلغ بالأرقام فقط، مثل 25000');
       if (v === null) return;

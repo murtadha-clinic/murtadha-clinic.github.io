@@ -1,12 +1,13 @@
 import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { can } from '../session.js';
-import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, likelyDuplicates, createAppointment, addDays, todayKey, keyToDisplay } from '../data.js';
+import { createPatient, addToQueue, parseDisplayDate, watchPatients, searchPatients, likelyDuplicates, createAppointment, keyToDisplay } from '../data.js';
 import { avatar, compressImage, confirmDlg, toast, toastErr, guard, knownPicker, time12 } from '../ui.js';
 import { ic } from '../icons.js';
 import { isDoctor } from '../session.js';
 import { go as goTo } from '../nav.js';
 import { backBar } from './common.js';
+import { apptCalendar } from './calendar.js';
 
 // أسئلة عامة فقط. الأمراض المعدية تُسجَّل عند الطبيب بوضع الخصوصية.
 const CONDITIONS = ['سكري', 'ضغط', 'أمراض قلب', 'حساسية دواء', 'ربو', 'حمل', 'سيولة دم'];
@@ -60,8 +61,8 @@ export function renderNewPatient(root) {
       <label class="switch"><input type="checkbox" name="queue" checked aria-label="إضافته للدور الآن"><span></span></label></div></div>
     <div class="card" id="apptbox" hidden><h2>${ic('calendar', 20)}حجز موعد</h2>
       <div class="muted" style="margin-bottom:10px">لن يدخل الدور الآن. حدد يوم وساعة مراجعته.</div>
-      <div class="grid2"><label class="f">التاريخ (يوم/شهر/سنة)<input name="adate" dir="ltr" inputmode="numeric" value="${keyToDisplay(addDays(todayKey(), 1))}"></label>
-      <div class="f">الساعة<input name="atime" type="hidden" value="10:00"></div></div>
+      <div id="acal"></div>
+      <div class="f">الساعة<input name="atime" type="hidden" value="10:00"></div>
     </div>
     <div class="error" id="err"></div>
     <button class="btn block" id="go">حفظ</button>
@@ -72,7 +73,11 @@ export function renderNewPatient(root) {
   const known = knownPicker(root.querySelector('#known'));
   time12(F('atime'));
   const apptBox = root.querySelector('#apptbox');
-  const syncAppt = () => { apptBox.hidden = F('queue').checked || !can('createAppointment'); };
+  let cal = null, apptDay = null;
+  const syncAppt = () => {
+    apptBox.hidden = F('queue').checked || !can('createAppointment');
+    if (!apptBox.hidden) cal ||= apptCalendar(root.querySelector('#acal'), { book: true, onChange: (d) => (apptDay = d) });
+  };
   F('queue').addEventListener('change', syncAppt); syncAppt();
   root.querySelector('#back').onclick = () => goTo(isDoctor() ? 'patients' : '');
 
@@ -114,8 +119,8 @@ export function renderNewPatient(root) {
     if (!F('phonePrivate').checked && !F('whatsapp').value.trim() && !F('phone').value.trim() && !known.get().length) return (err.textContent = 'أدخل رقم الواتساب أو رقم الاتصال، أو اختر شخصاً معروفاً لدينا.');
     let apptDate = null;
     if (!apptBox.hidden) {
-      apptDate = parseDisplayDate(F('adate').value);
-      if (!apptDate) return (err.textContent = 'تاريخ الموعد غير صحيح. اكتبه هكذا: 25/11/2026');
+      apptDate = apptDay;
+      if (!apptDate) return (err.textContent = 'اختر يوم الموعد من التقويم.');
       if (!F('atime').value) return (err.textContent = 'حدد ساعة الموعد.');
     }
     const same = dups();
@@ -134,5 +139,5 @@ export function renderNewPatient(root) {
     toast(apptDate ? `تم الحفظ — رقم الملف ${p.fileNo}، وموعده ${keyToDisplay(apptDate)} الساعة ${fmt12(F('atime').value)}` : `تم الحفظ — رقم الملف ${p.fileNo}`, 4500);
     goTo(isDoctor() ? 'patient/' + p.id : F('queue').checked ? 'queue' : apptDate ? 'appointments' : '');
   }); };
-  return () => { un(); known.un(); };
+  return () => { un(); known.un(); cal?.off(); };
 }
