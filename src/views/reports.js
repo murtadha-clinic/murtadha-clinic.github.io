@@ -52,7 +52,8 @@ export function renderReports(root) {
     const profit = income - materials - labCost - otherExp;
 
     const byId = Object.fromEntries(getPatients().map((p) => [p.id, p]));
-    const visited = [...new Set(queue.filter((q) => q.status !== 'removed' && q.status !== 'declined').map((q) => q.patientId))].map((id) => byId[id]).filter(Boolean);
+    const seen = [...new Set(queue.filter((q) => q.status !== 'removed' && q.status !== 'declined').map((q) => q.patientId))]; // مع المحذوفين
+    const visited = seen.map((id) => byId[id]).filter(Boolean);
     const year = new Date().getFullYear();
     const ageGroup = (p) => { if (!p.birthYear) return null; const a = year - p.birthYear; return a < 13 ? 'أطفال (<13)' : a < 19 ? 'مراهقون (13-18)' : a < 36 ? 'شباب (19-35)' : a < 56 ? 'كبار (36-55)' : 'فوق 55'; };
 
@@ -72,7 +73,7 @@ export function renderReports(root) {
       <div class="card"><h2>المواعيد والمراجعون</h2>
         <div class="row"><div class="t">مواعيد محجوزة</div><b>${appts.filter((a) => a.status !== 'cancelled').length}</b></div>
         <div class="row"><div class="t">مواعيد ملغاة</div><b>${appts.filter((a) => a.status === 'cancelled').length}</b></div>
-        <div class="row"><div class="t">مراجعون (مرضى مختلفون)</div><b>${visited.length}</b></div>
+        <div class="row"><div class="t">مراجعون (مرضى مختلفون)</div><b>${seen.length}</b></div>
         <div class="row"><div class="t">مرضى جدد</div><b>${queue.filter((q) => q.kind === 'new').length}</b></div></div>
       <div class="card"><h2>أكثر المناطق زيارة</h2>${bars(top(visited.map((p) => p.area)))}</div>
       <div class="card"><h2>ذكور / إناث</h2>${bars(top(visited.map((p) => p.gender)))}</div>

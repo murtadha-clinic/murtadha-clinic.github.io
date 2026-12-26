@@ -97,7 +97,7 @@ function runQuery(target) {
     if (c.t === 'where') {
       rows = rows.filter(([, d]) => {
         const a = cmpVal(d[c.field]), b = cmpVal(c.value);
-        if (a === undefined) return false;
+        if (a === undefined || (a === null && c.op !== '==')) return false;
         return c.op === '==' ? a === b : c.op === '>=' ? a >= b : c.op === '<=' ? a <= b : c.op === '>' ? a > b : c.op === '<' ? a < b : c.op === '!=' ? a !== b : true;
       });
     } else if (c.t === 'order') orders.push(c);
@@ -122,6 +122,7 @@ const snapshotOf = (t) => (t.kind === 'doc' ? docSnap(t.path) : colSnap(t));
 export const getDoc = async (ref) => docSnap(ref.path);
 export const getDocs = async (t) => colSnap(t);
 export const getDocsFromServer = getDocs;
+export const getDocFromServer = getDoc;
 
 export function onSnapshot(target, ...args) {
   const [cb, errCb] = args.filter((x) => typeof x === 'function'); // الخيارات قبلها اختيارية
@@ -180,7 +181,9 @@ export function writeBatch() {
   const b = {
     set: (ref, data, opts) => (ops.push(() => doSet(ref, data, opts)), b),
     update: (ref, data) => (ops.push(() => doUpdate(ref, data)), b),
+    delete: (ref) => (ops.push(() => store.delete(ref.path)), b),
     commit: async () => { ops.forEach((o) => o()); notify(); },
   };
   return b;
 }
+export const _dump = () => JSON.stringify([...store]); // للفحص

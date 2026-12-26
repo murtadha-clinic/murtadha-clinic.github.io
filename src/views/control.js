@@ -3,15 +3,16 @@ import { go } from '../nav.js';
 import { backBar } from './common.js';
 import { ic } from '../icons.js';
 import { DEMO } from '../env.js';
-import { confirmDlg, toast, toastErr, guard, compressLogo, logoMark } from '../ui.js';
+import { confirmDlg, modal, avatar, patientPicker, toast, toastErr, guard, compressLogo, logoMark } from '../ui.js';
 import { state, subscribe, isDoctor, setPermission, listReceptionUsers, createReceptionUser, setReceptionActive } from '../session.js';
 import { waSettings } from './messages.js';
-import { waNumber } from '../data.js';
+import { waNumber, keyToDisplay, watchPatients, getTrash } from '../data.js';
+import { TRASH_DAYS, daysLeft, deleteSummary, trashPatient, restorePatient, purgePatient } from '../trash.js';
 import { db } from '../firebase.js';
 import { doc, updateDoc } from 'firebase/firestore';
 import { CATEGORIES, runRecurring } from '../accounts.js';
 import { exportAll, downloadJson, importAll, getAuditLog } from '../backup.js';
-import { fmtDate, fmtTime } from '../format.js';
+import { fmtDate, fmtTime, fmtMoney } from '../format.js';
 import { DEFAULT_CONSENT } from '../consent.js';
 
 const PERMS = [
@@ -22,6 +23,27 @@ const PERMS = [
   ['whatsapp', 'واتساب للسكرتير', 'مطفأ: اتصال اعتيادي فقط. مشغّل: مكالمات ورسائل واتساب الأعمال أيضاً'],
   ['recordPayments', 'تسجيل الدفعات', 'يسمح للاستقبال بتسديد المراجع وتقسيمه كشفية + شغل'],
 ];
+
+// تأكيد الحذف: التنبيهات أولاً، ثم كتابة رقم الملف حتى لا يُحذف مريض بالغلط
+async function askDelete(p) {
+  const s = await deleteSummary(p.id);
+  const warn = [
+    s.balance == null ? 'تعذر التأكد من دين هذا المريض.' : s.balance > 0 && `<b>عليه دين ${fmtMoney(s.balance)}.</b> بعد الحذف يختفي من قائمة الديون.`,
+    s.inQueue && 'موجود بالدور اليوم.',
+    s.appts.length && `عنده ${s.appts.length === 1 ? 'موعد قادم' : `مواعيد قادمة (${s.appts.length})`}، أقربها ${keyToDisplay(s.appts[0])}.`,
+    s.labs && `عنده شغل بالمختبر لم يُلبَّس (${s.labs}).`,
+  ].filter(Boolean);
+  modal(`<h2>حذف سجل ${esc(p.name)}؟</h2>
+    ${warn.length ? `<div class="alertbar" role="alert">${ic('alert', 20)}<div>انتبه قبل الحذف:<ul>${warn.map((w) => `<li>${w}</li>`).join('')}</ul></div></div>` : ''}
+    <p>يختفي من كل الصفحات عندك وعند الاستقبال. تستطيع استعادته خلال ${TRASH_DAYS} يوم، وبعدها يُمسح نهائياً.</p>
+    <label class="f">للتأكيد اكتب رقم ملفه: ${esc(p.fileNo)}<input id="fno" inputmode="numeric" autocomplete="off"></label>
+    <div class="btnrow"><button class="btn red" id="ok" disabled>حذف السجل</button><button class="btn ghost" id="no">إلغاء</button></div>`, (el, close) => {
+    const ok = el.querySelector('#ok');
+    el.querySelector('#fno').oninput = (e) => { ok.disabled = latin(e.target.value).trim() !== String(p.fileNo); };
+    ok.onclick = () => guard(ok, async () => { await trashPatient(p.id); close(); toast('حُذف السجل. تجده بقائمة المحذوفين.'); });
+    el.querySelector('#no').onclick = close;
+  });
+}
 
 export function renderControl(root) {
   if (!isDoctor()) { go(''); return; }
@@ -65,6 +87,10 @@ export function renderControl(root) {
         <label class="f">تذكير كل كم يوم<input id="bk-days" type="number" min="1" max="90" value="${state.settings?.backupEveryDays || 7}"></label>
         <div class="btnrow"><button class="btn" id="bk-export">تنزيل نسخة</button><label class="btn ghost" style="text-align:center">استرجاع من ملف<input type="file" accept=".json" id="bk-import" hidden></label></div>
         <div class="muted" id="bk-msg"></div></div>
+      <div class="card"><h2>حذف سجل مريض</h2>
+        <div class="muted" style="margin-bottom:10px">ابحث عن المريض واضغط على اسمه. يبقى ${TRASH_DAYS} يوم بالمحذوفين، وبعدها يُمسح نهائياً عند فتحك للتطبيق.</div>
+        <div id="del"></div>
+        <h2 style="margin-top:18px">المحذوفون</h2><div id="trash"></div></div>
       <div class="card"><h2>سجل العمليات</h2><button class="btn ghost" id="al-load">عرض آخر العمليات</button><div id="al"></div></div>
       <div class="card"><h2>حساب الاستقبال</h2>
         <div id="users" class="muted">جارٍ التحميل…</div>
@@ -196,5 +222,22 @@ export function renderControl(root) {
       f.reset(); root.querySelector('#err').textContent = ''; loadUsers();
     } catch (err) { root.querySelector('#err').textContent = errText(err); }
   }); };
-  return subscribe(sync);
+  const unPick = patientPicker(root.querySelector('#del'), async (pt) => {
+    await askDelete(pt);
+    const i = root.querySelector('#del input'); i.value = ''; i.oninput();
+  }, { focus: false });
+  const drawTrash = () => {
+    const list = getTrash().sort((a, b) => daysLeft(a) - daysLeft(b)), box = root.querySelector('#trash');
+    box.innerHTML = list.map((x) => `<div class="row" style="flex-wrap:wrap">${avatar(x, 36)}<div class="t">${esc(x.name)}<small>ملف ${esc(x.fileNo)} · ${daysLeft(x) ? `باقي ${daysLeft(x)} يوم` : 'يُمسح عند الفتح القادم'}</small></div>
+      <button class="btn green" data-back="${esc(x.id)}">استعادة</button><button class="btn ghost" data-purge="${esc(x.id)}" style="color:var(--bad)">حذف نهائي</button></div>`).join('') || '<div class="muted">لا يوجد محذوفون.</div>';
+    const act = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = () => guard(b, () => fn(list.find((x) => x.id === (b.dataset.back || b.dataset.purge))))));
+    act('[data-back]', async (x) => { await restorePatient(x.id); toast('رجع سجل ' + x.name); });
+    act('[data-purge]', async (x) => {
+      if (await confirmDlg(`حذف ${x.name} نهائياً الآن؟ لا يمكن استعادته بعدها.`)) { await purgePatient(x.id); toast('حُذف نهائياً'); }
+    });
+  };
+  const unPat = watchPatients(drawTrash);
+  drawTrash();
+  const unSync = subscribe(sync);
+  return () => { unSync(); unPick(); unPat(); };
 }

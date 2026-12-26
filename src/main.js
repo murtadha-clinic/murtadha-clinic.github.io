@@ -23,6 +23,7 @@ import { renderAccounts } from './views/accounts.js';
 import { renderReports } from './views/reports.js';
 import { runRecurring } from './accounts.js';
 import { backfillWorkLog } from './worklog.js';
+import { purgeExpired } from './trash.js';
 import { closeAll, toastErr, guard } from './ui.js';
 import { errText } from './format.js';
 
@@ -53,7 +54,7 @@ function route(view) {
   return fn ? fn(view) : renderPlaceholder(view, name);
 }
 
-let ranRecurring = false, ranBackfill = false;
+let ranRecurring = false, ranBackfill = false, purgedDay = '';
 let lastSig = '';
 // شاشات فيها إدخال جارٍ أو تبويب مفتوح: لا تُعاد رسمها عند تغيّر الإعدادات فقط
 const STICKY = new Set(['work', 'accounts', 'new-patient', 'control', 'medical']);
@@ -81,6 +82,10 @@ function render() {
       if (!ranBackfill && isDoctor() && state.settings && !state.settings.workLogReady) {
         ranBackfill = true;
         backfillWorkLog().catch(() => {});
+      }
+      if (isDoctor() && purgedDay !== todayKey()) {
+        purgedDay = todayKey();
+        purgeExpired().catch(() => {}); // بلا إنترنت: عند الفتح القادم
       }
       const r = route(mountShell(root));
       cleanup = typeof r === 'function' ? r : null;

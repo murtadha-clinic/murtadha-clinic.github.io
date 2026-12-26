@@ -43,6 +43,7 @@ await ok('استقبال: إضافة للدور', () => D.addToQueue(p));
 await ok('استقبال: موعد', () => D.createAppointment({ patientId: p.id, patientName: 'علي', date: D.todayKey(), time: '10:00' }));
 await no('استقبال: قراءة التاريخ الطبي', () => getDoc(ref(`patients/${p.id}/private/medical`)));
 await no('استقبال: الكتابة فوق التاريخ الطبي', () => setDoc(ref(`patients/${p.id}/private/medical`), { infectious: [] }));
+await perm('showDebtAmount', false);
 await no('استقبال: قراءة الدين (مطفأ)', () => getDoc(ref(`patients/${p.id}/finance/balance`)));
 await no('استقبال: يسجل دفعة (مطفأ)', () => F.receivePayment({ patientId: p.id, total: 1000 }));
 await no('استقبال: يمسح علامة الدين', () => updateDoc(ref('patients/' + p.id), { owes: true }));
@@ -98,6 +99,24 @@ await no('استقبال: دفعة باسم الطبيب', () => addDoc(collecti
 await as('doc');
 eq('الدين صفر', await F.getPatientDebt(p.id), 0);
 eq('علامة المدين مطفأة', (await getDoc(ref('patients/' + p.id))).data().owes, false);
+
+// حذف سجل مريض واستعادته ومسحه نهائياً بنفس القواعد
+const X = await load('trash.js');
+const v = await D.createPatient({ name: 'للحذف', phone: '0799' }, { infectious: ['x'] }), at = (path) => getDoc(ref(path)).then((d) => d.data());
+await D.createAppointment({ patientId: v.id, patientName: 'للحذف', phone: '0799', date: D.todayKey(), time: '11:00' }); await D.addToQueue(v);
+const vp = await F.addProcedure({ patientId: v.id, teeth: [], type: 'حشوة', notes: 'سر', agreedCost: 8000 }); await F.startProcedure(vp); await F.recordPayment({ patientId: v.id, procedureId: vp, amount: 3000 }); await F.chargeUnpaidConsult(v.id);
+await L.createLabOrder({ patientId: v.id, patientName: 'للحذف', workType: 'تاج', cost: 7 }); await setDoc(ref('media/m1'), { patientId: v.id, url: 'x' }); await setDoc(ref('consents/c1'), { patientId: v.id, text: 'x' });
+await ok('طبيب: ملخص قبل الحذف', async () => { const s = await X.deleteSummary(v.id); if (s.balance !== 10000 || s.appts.length !== 1 || !s.inQueue || s.labs !== 1) throw new Error(JSON.stringify(s)); });
+await ok('طبيب: حذف سجل', () => X.trashPatient(v.id));
+eq('الموعد اختفى', (await D.getAppointments(D.todayKey())).some((a) => a.patientId === v.id), false);
+await ok('طبيب: لا يُمسح قبل 14 يوماً', () => X.purgeExpired()); eq('الاسم باقٍ', (await at('patients/' + v.id)).name, 'للحذف');
+await ok('طبيب: استعادة', () => X.restorePatient(v.id)); eq('الموعد رجع', (await D.getAppointments(D.todayKey())).some((a) => a.patientId === v.id), true);
+await X.trashPatient(v.id); await updateDoc(ref('patients/' + v.id), { deletedAt: new Date(Date.now() - 15 * 86400000) });
+await as('rec'); await no('استقبال: مسح نهائي', () => X.purgePatient(v.id)); await as('doc');
+await ok('طبيب: مسح تلقائي بعد 14 يوماً', () => X.purgeExpired());
+eq('بقي رقم الملف فقط', JSON.stringify(Object.entries(await at('patients/' + v.id)).sort()), JSON.stringify(Object.entries({ fileNo: v.fileNo, owes: false, trashed: true, purged: true }).sort()));
+eq('التاريخ الطبي والصور والرصيد انمسحت', [await at(`patients/${v.id}/private/medical`), await at('media/m1'), await at(`patients/${v.id}/finance/balance`)].every((x) => x === undefined), true);
+eq('الدفعة والإقرار باقيان', (await getDocs(query(collection(db, 'payments'), where('patientId', '==', v.id)))).size + (await getDocs(query(collection(db, 'consents'), where('patientId', '==', v.id)))).size, 2);
 
 // الصلاحيات المطفأة وإغلاق الحساب
 await perm('newPatients', false);

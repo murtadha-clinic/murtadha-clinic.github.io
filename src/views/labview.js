@@ -23,7 +23,7 @@ export function renderLab(root) {
 
   const late = (o) => o.stages?.sentAt && !o.stages?.receivedAt && daysBetween(o.stages.sentAt) > LATE_DAYS;
   const draw = () => {
-    const list = orders.filter((o) => filter === 'done' ? stageOf(o) === 3 : filter === 'late' ? late(o) : stageOf(o) < 3);
+    const list = orders.filter((o) => !o.trashed).filter((o) => filter === 'done' ? stageOf(o) === 3 : filter === 'late' ? late(o) : stageOf(o) < 3);
     const box = root.querySelector('#list');
     const ym = todayKey().slice(0, 7);
     const monthCost = orders.filter((o) => (o.stages?.sentAt || todayKey()).startsWith(ym)).reduce((s, o) => s + (o.cost || 0), 0);

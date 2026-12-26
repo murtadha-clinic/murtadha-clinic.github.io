@@ -144,5 +144,29 @@ assert.deepEqual(['RCT', 'حشوة جذر RCT', '1RCT', 'قلع'].map(P.renamed)
 assert.deepEqual(P.DEFAULT_TYPES.filter((t) => !P.needsNext(t.name)).map((t) => t.id), ['extract', 'crown', 'bridge', 'denture', 'aligner', 'ortho', 'whiten', 'consult']);
 assert.deepEqual([B.suggestTime([], '16:00'), B.suggestTime(['10:00', '16:30'], '09:00'), B.suggestTime(['23:50'], '09:00')], ['16:00', '17:00', '23:55']);
 
+// حذف سجل مريض: يختفي ويرجع كاملاً، ولا يُمسح قبل 14 يوماً، وبعد المسح لا يبقى اسمه ولا رقمه وتبقى المبالغ
+const X = await load('trash.js'), { _dump } = await vite.ssrLoadModule('/src/demo/mock-firestore.js');
+const wait = () => new Promise((r) => setTimeout(r, 20)), all = (c) => getDocs(query(collection(db, c), where('patientId', '==', '3'))).then((s) => s.docs.map((d) => d.data()));
+const has3 = (l) => l.some((p) => p.id === '3'), ago = (n) => setDoc(doc(db, 'patients', '3'), { deletedAt: new Date(Date.now() - n * 86400000) }, { merge: true });
+await setDoc(doc(db, 'appointments', 't1'), { patientId: '3', patientName: 'مصطفى عدنان', phone: '07723456789', date: D.addDays(D.todayKey(), 2), time: '10:00', status: 'booked' });
+await setDoc(doc(db, 'appointments', 't2'), { patientId: '3', patientName: 'مصطفى عدنان', phone: '07723456789', date: yest, time: '10:00', status: 'arrived' });
+await setDoc(doc(db, 'media', 't3'), { patientId: '3', url: 'x' });
+await setDoc(doc(db, 'patients', '3', 'private', 'contact'), { phone: '0770' });
+const before = await get('patients', '3'), sum = await X.deleteSummary('3'), pays3 = await all('payments'), day2 = () => D.getAppointments(D.addDays(D.todayKey(), 2)).then((l) => l.filter((a) => a.patientId === '3').length);
+assert.ok(sum.balance > 0); assert.ok(sum.appts.length >= 1);
+await X.trashPatient('3'); await wait();
+assert.ok(!has3(D.getPatients())); assert.ok(has3(D.getTrash())); assert.equal(await day2(), 0); assert.deepEqual(D.searchPatients('مصطفى عدنان'), []);
+await ago(13.9); await X.purgeExpired(); await wait(); assert.ok(has3(D.getTrash()));
+await X.restorePatient('3'); await wait();
+assert.ok(has3(D.getPatients())); assert.ok(await day2()); assert.equal((await get('patients', '3')).name, before.name);
+await ago(20); await X.purgeExpired(); await X.purgePatient('3'); assert.equal((await get('patients', '3')).name, before.name); // غير محذوف: لا يُمسح أبداً
+await X.trashPatient('3'); await ago(14.1); await X.purgeExpired(); await wait();
+assert.ok(!has3(D.getTrash()) && !has3(D.getPatients()));
+assert.deepEqual(await get('patients', '3'), { fileNo: 3, owes: false, trashed: true, purged: true });
+assert.ok(!/مصطفى عدنان|07723456789/.test(_dump())); assert.deepEqual(await all('payments'), pays3);
+assert.deepEqual([(await all('media')).length, (await all('visits')).length, await get('patients', '3', 'private', 'contact'), await get('patients', '3', 'finance', 'balance')], [0, 0, undefined, undefined]);
+assert.deepEqual((await all('appointments')).filter((a) => a.date >= D.todayKey()), []); assert.ok((await all('procedures')).length);
+await assert.rejects(X.restorePatient('3'));
+
 console.log('كل الفحوص نجحت');
 process.exit(0);

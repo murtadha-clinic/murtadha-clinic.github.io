@@ -44,7 +44,7 @@ export function waNumber(raw) {
 }
 
 /* ---------- مخزن المرضى (يُحمَّل مرة ويُحدَّث لحظياً) ---------- */
-let patients = [];
+let patients = [], trash = [];
 let pUnsub = null;
 const pListeners = new Set();
 
@@ -52,13 +52,16 @@ export function watchPatients(fn) {
   pListeners.add(fn);
   if (!pUnsub) {
     pUnsub = onSnapshot(collection(db, 'patients'), (s) => {
-      patients = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const all = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      patients = all.filter((p) => !p.trashed);
+      trash = all.filter((p) => p.trashed && !p.purged);
       pListeners.forEach((f) => f(patients));
     }, () => {});
   } else fn(patients);
   return () => pListeners.delete(fn);
 }
 export const getPatients = () => patients;
+export const getTrash = () => trash; // المحذوفون القابلون للاستعادة (trash.js)
 
 export function searchPatients(term, list = patients) {
   const t = normAr(term);
@@ -136,7 +139,7 @@ export function watchQueue(fn) {
     qUnsub?.();
     qDay = day;
     qUnsub = onSnapshot(query(collection(db, 'queue'), where('date', '==', day)), (s) => {
-      queue = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+      queue = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).filter((x) => !x.trashed);
       qListeners.forEach((f) => f(queue));
     }, () => {});
   } else fn(queue);
@@ -145,7 +148,7 @@ export function watchQueue(fn) {
 
 export function resetData() {
   pUnsub?.(); qUnsub?.();
-  pUnsub = qUnsub = null; patients = []; queue = []; qDay = null;
+  pUnsub = qUnsub = null; patients = []; trash = []; queue = []; qDay = null;
   pListeners.clear(); qListeners.clear();
 }
 
@@ -250,6 +253,8 @@ export async function decideQueue(id, approve) {
 }
 
 /* ---------- المواعيد ---------- */
+// مواعيد المرضى المحذوفين لا تظهر
+const apptRows = (s) => s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => !a.trashed).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 export async function createAppointment(a) {
   const ref = await addDoc(collection(db, 'appointments'), {
     ...a, status: 'booked', createdAt: serverTimestamp(), createdBy: auth.currentUser.uid,
@@ -274,7 +279,7 @@ export async function arriveAppointment(a) {
 
 export function watchAppointments(date, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '==', date)), (s) => {
-    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
+    fn(apptRows(s));
   }, () => fn([]));
 }
 // أقرب موعد محجوز لم يفت وقته، أو ابتداءً من يوم from
@@ -287,16 +292,16 @@ export async function nextAppointment(pid, from) {
 // مواعيد شهر كامل (ym = 2026-12) للتقويم. null = تعذر التحميل
 export function watchMonth(ym, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '>=', ym + '-01'), where('date', '<=', ym + '-31')), (s) => {
-    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || '')));
+    fn(apptRows(s));
   }, () => fn(null));
 }
 // تذكيرات طلب الاستقبال من الطبيب إرسالها (مريض رقمه عند الطبيب فقط)
 export function watchDoctorReminders(fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('doctorNotify', '==', true)), (s) => {
-    fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && !a.reminderSentAt && a.date >= todayKey()));
+    fn(apptRows(s).filter((a) => a.status === 'booked' && !a.reminderSentAt && a.date >= todayKey()));
   }, () => fn([]));
 }
 export async function getAppointments(date) {
   const s = await getDocs(query(collection(db, 'appointments'), where('date', '==', date)));
-  return s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  return apptRows(s);
 }

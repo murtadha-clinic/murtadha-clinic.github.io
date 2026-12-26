@@ -44,7 +44,7 @@ export function renderAccounts(root) {
       box.innerHTML = `<div class="card"><div class="row"><div class="t">أعمال</div><b>${fmtMoney(work)}</b></div>
         <div class="row"><div class="t">كشفيات</div><b>${fmtMoney(cons)}</b></div>
         <div class="row"><div class="t"><b>إجمالي الوارد</b></div><b style="color:var(--ok)">${fmtMoney(work + cons)}</b></div></div>
-        <div class="card">${pays.map((p) => `<div class="row"><div class="t">${esc(names[p.patientId] || p.patientId)}
+        <div class="card">${pays.map((p) => `<div class="row"><div class="t">${esc(names[p.patientId] || `مريض محذوف (ملف ${p.patientId})`)}
           <small>${keyToDisplay(p.date)} · ${p.kind === 'consult' ? 'كشفية' : 'عمل'} · ${p.method === 'cash' ? 'نقدي' : 'إلكتروني ' + esc(p.receiptNo)}</small></div><b>${fmtMoney(p.amount)}</b></div>`).join('') || '<div class="muted">لا توجد واردات.</div>'}</div>`;
     } else if (tab === 'expenses') {
       const ex = (await getExpensesRange(from, to)).filter((e) => !e.void).sort((a, b) => b.date.localeCompare(a.date));
