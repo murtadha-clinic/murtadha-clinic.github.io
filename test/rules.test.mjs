@@ -95,6 +95,15 @@ await ok('طبيب: موافقة', () => D.decideQueue(qid, true));
 // تسجيل الدفعات من الاستقبال
 await perm('recordPayments', true);
 await ok('استقبال: تسديد مقسّم (مفعّل)', () => F.receivePayment({ patientId: p.id, total: 25000, consult: 5000 }));
+await ok('استقبال: «وصل» لموعد دوري ثم التراجع عنه', async () => {
+  const get = async () => (await D.getAppointments(D.todayKey())).find((x) => x.patientId === p.id);
+  S.state.settings = { permissions: { createAppointment: true } }; // can() تقرأ الجلسة، والفحص لا يشغّلها
+  const next = await D.arriveAppointment({ ...await get(), type: 'scheduled', recurrence: '1' });
+  const a = await get();
+  if (a.status !== 'arrived' || !next || !a.nextId) throw new Error('لم يُسجَّل الوصول');
+  await D.undoArrival(a);
+  if ((await get()).status !== 'booked' || (await D.getAppointment(a.nextId)).status !== 'cancelled') throw new Error('لم يتراجع');
+});
 await no('استقبال: دفعة باسم الطبيب', () => addDoc(collection(db, 'payments'), { patientId: p.id, amount: 5, recordedBy: docUid }));
 await as('doc');
 eq('الدين صفر', await F.getPatientDebt(p.id), 0);

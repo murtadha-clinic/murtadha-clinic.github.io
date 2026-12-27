@@ -39,15 +39,17 @@ export function modal(html, bind, onClose) {
   o.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" tabindex="-1"><button type="button" class="iconbtn x" aria-label="إغلاق">${ic('x', 18)}</button>${html}</div>`;
   const sheet = o.firstChild;
   sheet.setAttribute('aria-label', sheet.querySelector('h2')?.textContent || 'نافذة');
+  // × وزر رجوع الموبايل: ما كُتب لا يضيع بلا سؤال
+  const ask = async () => { if (!typed || await confirmDlg('توجد معلومات لم تُحفظ. تُغلق النافذة وتضيع؟')) close(); };
   const close = () => {
     if (!o.isConnected) return;
     o.remove(); document.removeEventListener('keydown', key); onClose?.();
     if (from?.isConnected) from.focus({ preventScroll: true });
   };
-  o._close = close;
+  o._close = close; o._ask = ask;
   // ضغطة خارج النافذة أو Escape لا تُضيّع ما كُتب: عندها الإغلاق من زر × فقط
   let typed = false;
-  o.addEventListener('input', () => (typed = true));
+  o.addEventListener('input', (e) => { if (!e.target.closest('[data-pick]')) typed = true; }); // كلمة البحث ليست معلومات
   o._soft = () => { if (!typed) close(); };
   o.addEventListener('click', (e) => { if (e.target === o) o._soft(); });
   // Escape يغلق، وTab يبقى داخل النافذة
@@ -60,14 +62,24 @@ export function modal(html, bind, onClose) {
     if (at === (e.shiftKey ? f[0] : f.at(-1)) || !o.contains(at) || (e.shiftKey && at === sheet)) { e.preventDefault(); (e.shiftKey ? f.at(-1) : f[0]).focus(); }
   };
   document.addEventListener('keydown', key);
-  sheet.querySelector('.x').onclick = close;
+  sheet.querySelector('.x').onclick = ask;
   document.body.appendChild(o);
   sheet.focus({ preventScroll: true });
   bind?.(sheet, close);
   return close;
 }
-export const closeTop = () => { const o = overlays().at(-1); o?._close(); return !!o; };
+export const closeTop = () => { const o = overlays().at(-1); o?._ask(); return !!o; };
 export const closeAll = () => overlays().reverse().forEach((o) => o._close());
+
+// خطأ بجانب الحقل نفسه مع نقل التركيز إليه. يختفي عند التصحيح
+export function fieldErr(inp, msg) {
+  const box = inp.closest('.f') || inp.parentElement;
+  let e = box.querySelector('.ferr');
+  if (!e) { e = document.createElement('small'); e.className = 'ferr'; e.setAttribute('role', 'alert'); box.append(e); }
+  e.textContent = msg; inp.setAttribute('aria-invalid', 'true');
+  box.addEventListener('input', () => { e.remove(); inp.removeAttribute('aria-invalid'); }, { once: true });
+  inp.scrollIntoView({ block: 'center' }); inp.focus({ preventScroll: true });
+}
 
 export function avatar(p, size = 44) {
   const name = (p?.name || p?.patientName || '؟').trim();
@@ -96,14 +108,14 @@ export function compressImage(file, max = 256, quality = 0.7) {
 
 // بحث عن مريض: يعرض الاسم والرقم فقط (بدون حسابات)
 export function patientPicker(container, onPick, { placeholder = 'ابحث بالاسم أو الهاتف أو رقم الملف', focus = true, acts } = {}) {
-  container.innerHTML = `<input class="search" placeholder="${esc(placeholder)}" autocomplete="off"><div class="results"></div>`;
+  container.innerHTML = `<input class="search" data-pick placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"><div class="results"></div>`;
   const input = container.querySelector('input');
   const out = container.querySelector('.results');
   const draw = () => {
     const res = searchPatients(input.value), near = nearPatients(input.value);
     const row = (p) => (acts ? `<div class="pickrow">${pick(p)}${acts(p)}</div>` : pick(p));
     const pick = (p) => `<button type="button" class="pick" data-id="${p.id}">${avatar(p, 36)}
-          <span class="t"><span class="${p.owes ? 'owes' : ''}">${esc(p.name)}</span><small>ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}${p.area ? ' · ' + esc(p.area) : ''}</small></span></button>`;
+          <span class="t"><span class="${p.owes ? 'owes' : ''}">${esc(p.name)}</span><small>ملف ${p.fileNo} · ${esc(p.phone || p.whatsapp || '—')}${p.area ? ' · ' + esc(p.area) : ''}${p.owes ? ' · عليه دين' : ''}</small></span></button>`;
     out.innerHTML = !input.value.trim() ? '' : (res.map(row).join('') || '<div class="muted" style="padding:8px">لا توجد نتائج مطابقة</div>')
       + (near.length ? `<div class="near">هل تقصد؟ (أسماء أو أرقام قريبة)</div>${near.map(row).join('')}` : '');
     out.querySelectorAll('.pick').forEach((b) => (b.onclick = () => guard(b, () => onPick([...res, ...near].find((p) => p.id === b.dataset.id)))));
@@ -222,8 +234,7 @@ export async function openChat(raw, text = '') {
     webOk = true;
     window.open(url, '_blank'); return true;
   }
-  modal(`<h2>رابط واتساب</h2><div class="card">${esc(text)}</div><a class="btn block" style="display:block;text-align:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener">فتح واتساب</a>`);
-  return true;
+  return new Promise((res) => modal(`<h2>رابط واتساب</h2><div class="card">${esc(text)}</div><a class="btn block" style="display:block;text-align:center;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener">فتح واتساب</a>`, null, () => res(true)));
 }
 
 // شعار العيادة: يُصغَّر (حتى 300px) ويحافظ على الشفافية

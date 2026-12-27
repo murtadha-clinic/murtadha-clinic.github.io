@@ -6,6 +6,7 @@ import { audit } from './session.js';
 import { dateKey, addDays } from './data.js';
 import { renamed } from './ptypes.js';
 import { livePayments } from './finance.js';
+import { labDate } from './lab.js';
 
 export const CATEGORIES = {
   materials: 'مواد', rent: 'إيجار', electricity: 'كهرباء', water: 'ماء', gas: 'غاز', fuel: 'نفط',
@@ -43,10 +44,9 @@ export const getAppointmentsRange = (f, t) => inRange('appointments', 'date', f,
 export const getQueueRange = (f, t) => inRange('queue', 'date', f, t);
 
 export async function getLabRange(from, to) {
-  // تاريخ حساب المختبر = تاريخ إرسال الطبعة، وإلا تاريخ إنشاء العمل
   const s = await getDocs(collection(db, 'labOrders'));
   return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((o) => {
-    const k = o.stages?.sentAt || (o.createdAt?.toDate ? dateKey(o.createdAt.toDate()) : dateKey());
+    const k = labDate(o);
     o.accDate = k;
     return k >= from && k <= to;
   });

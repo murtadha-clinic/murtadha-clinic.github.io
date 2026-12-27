@@ -78,7 +78,7 @@ main#view { min-width: 0; padding-bottom: 92px; }
 
 /* ============ رأس الصفحة والمحتوى ============ */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 18px 20px 6px; max-width: 1040px; margin: 0 auto; }
-.topbar h1 { flex: 1; min-width: 0; font-size: 24px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar h1 { flex: 1; min-width: 0; font-size: 24px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .iconbtn { width: 42px; height: 42px; flex: none; display: grid; place-items: center; border-radius: 14px; border: 1px solid var(--line);
   background: var(--surface); color: var(--ink); cursor: pointer; box-shadow: var(--sh-1); transition: background .15s, transform .1s; }
 .iconbtn:hover { background: var(--surface-2); }
@@ -156,6 +156,13 @@ input[dir=ltr] { text-align: start; }
 .search { margin-top: 0; margin-bottom: 8px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 440px) { .grid2 { grid-template-columns: 1fr; gap: 0; } }
+/* اختيار ملف: مخفي بصرياً ويصل إليه الكيبورد */
+.vh { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+label:has(> .vh) { position: relative; cursor: pointer; }
+label:has(> .vh:focus-visible) { outline: 3px solid var(--brand); outline-offset: 2px; }
+.ferr { display: block; margin-top: 5px; color: var(--bad); font-size: 13.5px; font-weight: 500; }
+label.f [aria-invalid=true] { border-color: var(--bad); }
+.req { color: var(--bad); font-style: normal; }
 .error { color: var(--bad); font-size: 14px; min-height: 20px; margin: 4px 0 8px; }
 
 .seg { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 15px; margin-top: 6px; }
@@ -174,6 +181,7 @@ input[dir=ltr] { text-align: start; }
 
 .switch { position: relative; width: 50px; height: 30px; flex: none; }
 .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.switch input:focus-visible + span { outline: 3px solid var(--brand); outline-offset: 2px; }
 .switch span { position: absolute; inset: 0; background: #c9d3cf; border-radius: 30px; transition: background .2s; }
 .switch span::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 24px; height: 24px; background: #fff; border-radius: 50%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .28); transition: inset-inline-start .2s; }
@@ -225,6 +233,10 @@ input[dir=ltr] { text-align: start; }
 .hit.started { background: rgba(111, 178, 214, .42); border-color: #4b97c4; }
 .hit.done { background: rgba(85, 177, 132, .38); border-color: #3a9a6b; }
 .hit.on { background: rgba(15, 92, 84, .38); border-color: var(--brand); }
+/* السن المختار يبقى ظاهراً فوق شريط التنقل ما دام المخطط بالشاشة */
+.chosen { position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 1; padding: 8px 12px; border-radius: 12px; background: var(--brand-50); color: var(--ink); font-size: 14px; }
+@media (min-width: 960px) { .chosen { bottom: 10px; } }
+.sheet .chosen { bottom: 0; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); margin: 4px 4px 8px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 5px; vertical-align: -1px; }
 .legend .palnote { flex-basis: 100%; }
@@ -243,6 +255,7 @@ input[dir=ltr] { text-align: start; }
 .toast { position: fixed; z-index: 60; bottom: calc(24px + env(safe-area-inset-bottom)); inset-inline: 16px; margin-inline: auto; width: max-content; max-width: min(92vw, 440px);
   display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 16px; background: var(--ink); color: #fff; font-size: 14.5px; box-shadow: var(--sh-2); animation: up .22s ease-out; }
 @media (max-width: 959px) { .toast { bottom: calc(86px + env(safe-area-inset-bottom)); } }
+.netbar { position: sticky; z-index: 50; top: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px; background: var(--warn-bg); color: #6d4a00; font-size: 14px; font-weight: 600; box-shadow: var(--sh-2); }
 .sig { display: block; width: 100%; max-width: 480px; height: 200px; margin-bottom: 8px; border: 1.5px dashed var(--line-2); border-radius: 16px; background: #fff; touch-action: none; }
 .blur { filter: blur(9px); user-select: none; pointer-events: none; }
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }

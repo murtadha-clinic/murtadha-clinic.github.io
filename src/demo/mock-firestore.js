@@ -1,5 +1,6 @@
 // بديل firebase/firestore: قاعدة بيانات داخل الذاكرة مع اشتراكات لحظية، تُحفظ بـ localStorage إن أمكن
 import { buildSeed } from './seed.js';
+import { DEMO_KEY as KEY } from '../env.js';
 
 export class Timestamp {
   constructor(ms) { this.ms = ms; this.seconds = Math.floor(ms / 1000); this.nanoseconds = 0; }
@@ -9,7 +10,6 @@ export class Timestamp {
 const SERVER_TS = { __serverTs: true };
 export const serverTimestamp = () => SERVER_TS;
 
-const KEY = 'dental-demo-v2';
 const store = new Map(); // path -> data
 const listeners = new Set();
 

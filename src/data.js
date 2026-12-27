@@ -29,6 +29,12 @@ export function parseDisplayDate(s) {
   return `${y}-${pad(mo)}-${pad(d)}`;
 }
 
+// تاريخ ميلاد معقول: ليس بالمستقبل ولا قبل أكثر من 120 سنة. غيره null
+export function parseBirth(s) {
+  const k = parseDisplayDate(s);
+  return k && k <= todayKey() && new Date().getFullYear() - k.slice(0, 4) <= 120 ? k : null;
+}
+
 /* ---------- نصوص وهواتف ---------- */
 export function normAr(s) {
   return String(s || '').toLowerCase()
@@ -43,6 +49,21 @@ export function waNumber(raw) {
   return /^7\d{9}$/.test(d) ? '964' + d : digits(raw).replace(/^00/, '').replace(/^0/, '964'); // 770… بلا صفر رقم عراقي
 }
 
+// موبايل عراقي، أو أرضي عراقي، أو دولي يبدأ بـ + أو 00. الفارغ مقبول (الحقل اختياري)
+export function okPhone(raw) {
+  const s = latin(raw).trim();
+  if (!s) return true;
+  if (/[^\d\s()+-]/.test(s)) return false;
+  if (/^9647\d{9}$/.test(waNumber(s))) return true;
+  const d = digits(s).replace(/^00/, '');
+  if (/^(\+|00)/.test(s)) return /^964/.test(d) ? /^964[1-6]\d{7,8}$/.test(d) : /^[1-9]\d{7,14}$/.test(d);
+  return /^0[1-6]\d{7,8}$/.test(d);
+}
+export const BAD_PHONE = 'رقم الهاتف غير صحيح. مثال: 07701234567';
+
+// اشتراك فشل: تُبلَّغ الشاشة (main.js) حتى لا تبدو القائمة الفارغة وكأنها «لا يوجد». عند تسجيل الخروج الفشل متوقع
+export const loadFail = () => { if (auth.currentUser) globalThis.dispatchEvent?.(new Event('loadfail')); };
+
 /* ---------- مخزن المرضى (يُحمَّل مرة ويُحدَّث لحظياً) ---------- */
 let patients = [], trash = [];
 let pUnsub = null;
@@ -56,7 +77,7 @@ export function watchPatients(fn) {
       patients = all.filter((p) => !p.trashed);
       trash = all.filter((p) => p.trashed && !p.purged);
       pListeners.forEach((f) => f(patients));
-    }, () => {});
+    }, () => { pUnsub = null; loadFail(); });
   } else fn(patients);
   return () => pListeners.delete(fn);
 }
@@ -127,11 +148,12 @@ export function likelyDuplicates(name, nums) {
 }
 
 /* ---------- مخزن دور اليوم ---------- */
-let queue = [];
+let queue = [], qFailed = false;
 let qUnsub = null;
 let qDay = null;
 const qListeners = new Set();
 
+// fn(list, failed): failed = تعذر التحميل، وليس «لا يوجد أحد»
 export function watchQueue(fn) {
   qListeners.add(fn);
   const day = todayKey();
@@ -140,9 +162,10 @@ export function watchQueue(fn) {
     qDay = day;
     qUnsub = onSnapshot(query(collection(db, 'queue'), where('date', '==', day)), (s) => {
       queue = s.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).filter((x) => !x.trashed);
+      qFailed = false;
       qListeners.forEach((f) => f(queue));
-    }, () => {});
-  } else fn(queue);
+    }, () => { qUnsub = null; qFailed = true; qListeners.forEach((f) => f(queue, true)); loadFail(); });
+  } else fn(queue, qFailed);
   return () => qListeners.delete(fn);
 }
 
@@ -155,6 +178,7 @@ export function resetData() {
 /* ---------- المرضى ---------- */
 // رقم ملف تلقائي متسلسل عبر معاملة، ومعرّف المستند = رقم الملف
 export async function createPatient(data, medical = null) {
+  if (data.phonePrivate) data = { ...data, whatsapp: '', phone: '' }; // هذا المستند يقرؤه الاستقبال
   const counter = doc(db, 'counters', 'patients');
   const id = await runTransaction(db, async (tx) => {
     const snap = await tx.get(counter);
@@ -263,32 +287,51 @@ export async function createAppointment(a) {
 }
 export const setAppointment = (id, patch) => updateDoc(doc(db, 'appointments', id), patch);
 
-// «وصل»: والموعد الدوري يُحجز له الموعد القادم معه. ترجع تاريخ الموعد القادم إن وُجد
+export const getAppointment = async (id) => { const s = await getDoc(doc(db, 'appointments', id)); return s.exists() ? { id, ...s.data() } : null; };
+
+// «وصل»: والموعد الدوري يُحجز له الموعد القادم معه، وإذا كان وقته محجوزاً فأقرب نصف ساعة فارغة بعده.
+// بيانات المريض تُكتب أيضاً لأن الموعد قد يكون حُجز قبل فتح ملف له. ترجع { date, time, moved } للموعد القادم إن وُجد
 export async function arriveAppointment(a) {
   let next = a.recurrence && can('createAppointment') ? addMonths(a.date, Number(a.recurrence)) : null;
   if (next && isOff(next)) next = addDays(next, -1);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'appointments', a.id), { status: 'arrived' });
-  if (next) batch.set(doc(collection(db, 'appointments')), {
-    patientId: a.patientId, patientName: a.patientName, phone: a.phone || '', date: next, time: a.time, type: a.type,
+  let time = a.time;
+  if (next) {
+    const taken = new Set((await getAppointments(next)).filter((x) => x.status === 'booked').map((x) => x.time));
+    for (let m = toMin(a.time); m < 1440; m += 30) if (!taken.has(toTime(m))) { time = toTime(m); break; }
+  }
+  const batch = writeBatch(db), ref = next && doc(collection(db, 'appointments'));
+  batch.update(doc(db, 'appointments', a.id), { status: 'arrived', nextId: ref?.id ?? null, patientId: a.patientId, patientName: a.patientName, phone: a.phone || '' });
+  if (next) batch.set(ref, {
+    patientId: a.patientId, patientName: a.patientName, phone: a.phone || '', date: next, time, type: a.type,
     recurrence: a.recurrence, note: a.note || '', status: 'booked', createdAt: serverTimestamp(), createdBy: auth.currentUser.uid,
   });
   await batch.commit();
-  return next;
+  return next && { date: next, time, moved: time !== a.time };
+}
+const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const toTime = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+
+// تراجع عن «وصل»: يرجع محجوزاً، ويُلغى الموعد الدوري الذي حُجز معه حتى لا يتكرر عند الوصول الفعلي
+export async function undoArrival(a) {
+  const next = a.nextId && await getAppointment(a.nextId), batch = writeBatch(db);
+  batch.update(doc(db, 'appointments', a.id), { status: 'booked', nextId: null });
+  if (next?.status === 'booked') batch.update(doc(db, 'appointments', a.nextId), { status: 'cancelled' });
+  await batch.commit();
 }
 
 export function watchAppointments(date, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '==', date)), (s) => {
     fn(apptRows(s));
-  }, () => fn([]));
+  }, () => { fn([], true); loadFail(); });
 }
-// أقرب موعد محجوز لم يفت وقته، أو ابتداءً من يوم from
-export async function nextAppointment(pid, from) {
+// مواعيد المريض المحجوزة التي لم يفت وقتها، أو ابتداءً من يوم from. الأقرب أولاً
+export async function upcoming(pid, from) {
   const now = new Date(), t = from || `${todayKey()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const at = (a) => `${a.date} ${a.time || '23:59'}`;
   const s = await getDocs(query(collection(db, 'appointments'), where('patientId', '==', pid)));
-  return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && at(a) >= t).sort((a, b) => at(a).localeCompare(at(b)))[0];
+  return s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.status === 'booked' && at(a) >= t).sort((a, b) => at(a).localeCompare(at(b)));
 }
+export const nextAppointment = async (pid, from) => (await upcoming(pid, from))[0];
 // مواعيد شهر كامل (ym = 2026-12) للتقويم. null = تعذر التحميل
 export function watchMonth(ym, fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('date', '>=', ym + '-01'), where('date', '<=', ym + '-31')), (s) => {
@@ -299,7 +342,7 @@ export function watchMonth(ym, fn) {
 export function watchDoctorReminders(fn) {
   return onSnapshot(query(collection(db, 'appointments'), where('doctorNotify', '==', true)), (s) => {
     fn(apptRows(s).filter((a) => a.status === 'booked' && !a.reminderSentAt && a.date >= todayKey()));
-  }, () => fn([]));
+  }, () => { fn([]); loadFail(); });
 }
 export async function getAppointments(date) {
   const s = await getDocs(query(collection(db, 'appointments'), where('date', '==', date)));

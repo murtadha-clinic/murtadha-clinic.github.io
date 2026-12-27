@@ -3,7 +3,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from './firebase.js';
 import { audit, state } from './session.js';
-import { todayKey, addDays, getFinance } from './data.js';
+import { todayKey, addDays, getFinance, loadFail } from './data.js';
 import { renamed } from './ptypes.js';
 
 const R = (n) => Math.round(Number(n) || 0);
@@ -19,10 +19,11 @@ export async function addProcedure({ patientId, teeth, type, notes, complication
   return ref.id;
 }
 
+// fn(list, failed)
 export function watchProcedures(patientId, fn) {
   return onSnapshot(query(collection(db, 'procedures'), where('patientId', '==', patientId)), (s) => {
     fn(s.docs.map((d) => ({ id: d.id, ...d.data(), type: renamed(d.data().type) })).sort((a, b) => (b.createdAt?.seconds ?? 9e9) - (a.createdAt?.seconds ?? 9e9)));
-  }, () => fn([]));
+  }, () => { fn([], true); loadFail(); });
 }
 
 // تغيير الرصيد بمعاملة واحدة مع علامة «عليه مبلغ»
@@ -160,7 +161,8 @@ export async function reversePayment(p) {
     const vs = await Promise.all(visits.map(([id]) => tx.get(doc(db, 'visits', id))));
     if (back) await adjustBalance(tx, p.patientId, f, back);
     if (pr?.exists()) tx.update(doc(db, 'procedures', p.procedureId), { paid: (pr.data().paid || 0) - p.amount });
-    vs.forEach((v, i) => { if (v.exists()) tx.update(doc(db, 'visits', visits[i][0]), { consultPaid: false, consultDebt: (v.data().consultDebt || 0) + visits[i][1] }); });
+    vs.forEach((v, i) => { if (v.exists()) tx.update(doc(db, 'visits', visits[i][0]), { consultPaid: false, consultDebt: (v.data().consultDebt || 0) + visits[i][1],
+      ...(visits[i][0] === visitId(p.patientId, p.date) && { consultAmount: Math.max(0, (v.data().consultAmount || 0) - p.amount) }) }); });
     // بتاريخ الدفعة نفسها حتى يتصحح وارد ذلك اليوم
     tx.set(rev, { patientId: p.patientId, procedureId: p.procedureId || null, amount: -p.amount, method: p.method, receiptNo: '', kind: p.kind,
       date: p.date, reverses: p.id, recordedBy: auth.currentUser.uid, createdAt: serverTimestamp() });
@@ -191,7 +193,7 @@ export async function recordPayment({ patientId, procedureId = null, amount, met
 export function watchPayments(patientId, fn) {
   return onSnapshot(query(collection(db, 'payments'), where('patientId', '==', patientId)), (s) => {
     fn(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds ?? 9e9) - (a.createdAt?.seconds ?? 9e9)));
-  }, () => fn([]));
+  }, () => { fn([], true); loadFail(); });
 }
 
 // تاريخ آخر دفعة ('' إذا لم يدفع)
@@ -217,7 +219,14 @@ export async function consultDue(pid) {
   const old = all.filter((v) => v.id !== visitId(pid) && v.consultDebt > 0).sort((a, b) => a.date.localeCompare(b.date));
   const useOld = old.length > 0 && fin?.balance > 0 && !today?.consultDebt && (today?.consultPaid || !here);
   return useOld ? { old: true, ids: old.map((v) => v.id), debt: old.reduce((s, v) => s + v.consultDebt, 0) }
-    : { old: false, ids: [visitId(pid)], debt: today?.consultDebt || 0 };
+    : { old: false, ids: [visitId(pid)], debt: today?.consultDebt || 0, paid: !!today?.consultPaid };
+}
+// المبلغ المقترح للكشفية: الباقي منها إذا كانت ديناً
+export const consultAsk = (due) => (due.debt ? Math.min(due.debt, consultFee()) : consultFee());
+// ما سينزل ديناً عند «انتهى» (0 = مدفوعة أو مسجّلة)
+export async function unpaidConsult(pid) {
+  const v = (await getDoc(doc(db, 'visits', visitId(pid)))).data();
+  return v?.consultPaid || v?.consultDebt ? 0 : consultFee();
 }
 
 // عند انتهاء الزيارة: كشفية غير مسددة تنزل بالدين (والتنبيه الأحمر يبقى)
@@ -235,7 +244,7 @@ export async function chargeUnpaidConsult(pid) {
 }
 
 // المبلغ الكلي الذي دفعه المريض يُقسَّم: كشفية + شغل، بمعاملة واحدة (الكل أو لا شيء).
-// الكشفية المسجَّلة ديناً ينزل دينها عند تسديدها. ترجع consultDue التي سُدّدت
+// الكشفية المسجَّلة ديناً ينزل دينها عند تسديدها، وتبقى غير مسددة حتى يُدفع كل باقيها. كشفية اليوم لا تُدفع مرتين. ترجع consultDue التي سُدّدت
 export async function receivePayment({ patientId, total, consult = 0, method = 'cash', receiptNo = '' }) {
   const t = R(total), c = R(consult), w = t - c;
   if (!(t > 0)) throw new Error('أدخل المبلغ');
@@ -246,12 +255,17 @@ export async function receivePayment({ patientId, total, consult = 0, method = '
   await runTransaction(db, async (tx) => {
     const f = await tx.get(finRef(patientId));
     const vs = due ? await Promise.all(due.ids.map((id) => tx.get(doc(db, 'visits', id)))) : [];
-    let rest = Math.min(c, Math.max(0, f.exists() ? f.data().balance : 0));
+    if (due && !due.old && vs[0].exists() && vs[0].data().consultPaid) throw new Error('كشفية اليوم مسددة مسبقاً. اختر «بدون» لتسجيل المبلغ للشغل.');
+    const owed = Math.max(0, f.exists() ? f.data().balance : 0);
+    let rest = Math.min(c, owed);
     const visits = {};
     vs.forEach((v, i) => {
       const debt = v.exists() ? v.data().consultDebt || 0 : 0, used = Math.min(debt, rest);
       rest -= used;
-      if (!due.old) tx.set(doc(db, 'visits', due.ids[i]), { patientId, date: todayKey(), consultPaid: true, consultAmount: c, consultDebt: 0 }, { merge: true });
+      if (!due.old) {
+        const left = Math.min(debt - used, owed - used); // دينه الكلي أقل من الباقي: سُدّد بدفعة عامة
+        tx.set(doc(db, 'visits', due.ids[i]), { patientId, date: todayKey(), consultPaid: !left, consultAmount: (debt && v.data().consultAmount || 0) + c, consultDebt: left }, { merge: true });
+      }
       else if (used) tx.update(doc(db, 'visits', due.ids[i]), { consultPaid: used === debt, consultDebt: debt - used });
       if (used || !due.old) visits[due.ids[i]] = used;
     });

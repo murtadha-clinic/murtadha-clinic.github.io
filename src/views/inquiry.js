@@ -13,17 +13,17 @@ export function renderInquiry(root) {
     <div class="card"><h2>عليهم مبالغ</h2><div id="debts" class="muted">…</div></div></div>`;
   root.querySelector('#back').onclick = () => (go(''));
 
-  let appts = [], q = [];
+  let appts = [], q = [], bad = {};
   const stats = () => {
     const waiting = q.filter((x) => x.status === 'waiting').length;
     const booked = appts.filter((a) => a.status === 'booked').length;
     root.querySelector('#stats').innerHTML =
-      [['حجوزات اليوم', appts.filter((a) => a.status !== 'cancelled').length], ['بانتظار الوصول', booked], ['ينتظرون الآن', waiting]]
+      [['حجوزات اليوم', appts.filter((a) => a.status !== 'cancelled').length], ['بانتظار الوصول', booked], ['ينتظرون الآن', waiting]].map(([t, n], i) => [t, (i < 2 ? bad.a : bad.q) ? '–' : n])
         .map(([t, n]) => `<div class="tile" style="min-height:90px"><span style="font-size:32px">${n}</span>${t}</div>`).join('');
     root.querySelector('#appts').innerHTML = appts.length
       ? appts.map((a) => `<div class="row"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}</div>
           <span class="badge ${a.status === 'arrived' ? 'ok' : a.status === 'cancelled' ? 'off' : ''}">${{ booked: 'محجوز', arrived: 'وصل', cancelled: 'ملغى' }[a.status]}</span></div>`).join('')
-      : 'لا حجوزات اليوم.';
+      : bad.a ? 'تعذر تحميل الحجوزات. تأكد من الإنترنت.' : 'لا حجوزات اليوم.';
   };
   const debts = async () => {
     const list = getPatients().filter((p) => p.owes);
@@ -34,8 +34,8 @@ export function renderInquiry(root) {
     box.innerHTML = rows.map(({ p, f }) => `<div class="row"><div class="t">${esc(p.name)}<small>${esc(p.phone || p.whatsapp || '')}</small></div>
       <span class="badge off">${showAmt && f?.balance ? fmtMoney(f.balance) : 'عليه مبلغ'}</span></div>`).join('');
   };
-  const u1 = watchAppointments(todayKey(), (l) => { appts = l; stats(); });
-  const u2 = watchQueue((l) => { q = l; stats(); });
+  const u1 = watchAppointments(todayKey(), (l, b) => { appts = l; bad.a = b; stats(); });
+  const u2 = watchQueue((l, b) => { q = l; bad.q = b; stats(); });
   const u3 = watchPatients(debts);
 
   root.querySelector('#walk').onclick = () => modal(`<h2>مراجع بدون موعد</h2><div id="pk"></div>

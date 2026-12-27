@@ -21,38 +21,49 @@ function wrap(ctx, text, maxW) {
   return lines;
 }
 
-// يرسم الإقرار على canvas (المتصفح يتولى تشكيل العربية) ثم يُحوَّل إلى PDF
-function renderConsentCanvas({ patient, procedures, body, signature, when, logo }) {
-  const W = 1000, H = 1414, M = 60;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#111'; ctx.direction = 'rtl'; ctx.textAlign = 'right';
-  const font = (px, b) => (ctx.font = `${b ? 'bold ' : ''}${px}px Tahoma, "Segoe UI", Arial, sans-serif`);
-  let y = 90;
+// يرسم الإقرار على صفحات canvas (المتصفح يتولى تشكيل العربية) ثم يُحوَّل إلى PDF. النص الطويل يكمل بصفحة جديدة والتوقيع بعد آخر سطر
+function renderConsentPages({ patient, procedures, body, signature, when, logo }) {
+  const W = 1000, H = 1414, M = 60, END = H - 80, SIG = 230;
+  const pages = [];
+  let ctx, y, style = [26, false];
+  const font = (px, b = false) => { style = [px, b]; ctx.font = `${b ? 'bold ' : ''}${px}px Tahoma, "Segoe UI", Arial, sans-serif`; };
+  const page = () => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; pages.push(c);
+    const keep = style;
+    ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.direction = 'rtl'; ctx.textAlign = 'right';
+    y = 90;
+    if (pages.length > 1) { ctx.fillStyle = '#555'; font(22); ctx.fillText(`تابع إقرار المريض: ${patient.name} (ملف رقم ${patient.fileNo})`, W - M, y); y += 56; }
+    ctx.fillStyle = '#111'; font(...keep);
+  };
+  const text = (t, lh) => { for (const l of wrap(ctx, t, W - 2 * M)) { if (y > END) page(); ctx.fillText(l, W - M, y); y += lh; } };
+  page();
   font(38, true); ctx.fillText(state.settings?.clinicName || 'عيادة الأسنان', W - M, y); y += 46;
   font(24); ctx.fillStyle = '#555'; ctx.fillText('إقرار وموافقة المريض', W - M, y); y += 20;
   if (logo) { const k = Math.min(120 / logo.width, 120 / logo.height); ctx.drawImage(logo, M, 52, logo.width * k, logo.height * k); }
   ctx.strokeStyle = '#ccc'; ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(W - M, y); ctx.stroke(); y += 44;
   ctx.fillStyle = '#111'; font(26);
-  for (const l of [`المريض: ${patient.name}   (ملف رقم ${patient.fileNo})`, `التاريخ: ${fmtDate(when)}   الساعة: ${fmtTime(when)}`]) { ctx.fillText(l, W - M, y); y += 44; }
-  y += 10; font(26, true); ctx.fillText('الإجراءات المتفق عليها:', W - M, y); y += 42; font(25);
-  for (const p of procedures) for (const l of wrap(ctx, `• ${p.type} — ${teethSummary(p.teeth) || 'بدون تحديد سن'}`, W - 2 * M)) { ctx.fillText(l, W - M, y); y += 38; }
-  y += 24; font(26);
-  for (const l of wrap(ctx, body, W - 2 * M)) { ctx.fillText(l, W - M, y); y += 42; }
-  y = Math.max(y + 40, 1000);
+  text(`المريض: ${patient.name}   (ملف رقم ${patient.fileNo})`, 44); text(`التاريخ: ${fmtDate(when)}   الساعة: ${fmtTime(when)}`, 44);
+  y += 10; font(26, true); text('الإجراءات المتفق عليها:', 42); font(25);
+  for (const p of procedures) text(`• ${p.type} — ${teethSummary(p.teeth) || 'بدون تحديد سن'}`, 38);
+  y += 24; font(26); text(body, 42);
+  if (y + 40 + SIG > END) page();
+  y = Math.max(y + 40, pages.length > 1 ? 0 : 1000);
   font(24, true); ctx.fillText('توقيع المريض:', W - M, y);
-  if (signature) ctx.drawImage(signature, W - M - 520, y + 15, 480, 200);
+  ctx.drawImage(signature, W - M - 520, y + 15, 480, 200);
   ctx.strokeStyle = '#999'; ctx.strokeRect(W - M - 520, y + 15, 480, 200);
-  font(18); ctx.fillStyle = '#888'; ctx.textAlign = 'center';
-  ctx.fillText('مستند مقفل — لا يمكن تعديله بعد التوقيع', W / 2, H - 40);
-  return c;
+  pages.forEach((c, i) => {
+    ctx = c.getContext('2d'); font(18); ctx.fillStyle = '#888'; ctx.textAlign = 'center';
+    ctx.fillText('مستند مقفل — لا يمكن تعديله بعد التوقيع' + (pages.length > 1 ? ` — صفحة ${i + 1} من ${pages.length}` : ''), W / 2, H - 30);
+  });
+  return pages;
 }
 
-async function toPdf(canvas) {
+async function toPdf(pages) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-  pdf.addImage(canvas.toDataURL('image/jpeg', 0.75), 'JPEG', 0, 0, 210, 297);
+  pages.forEach((c, i) => { if (i) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', 0.75), 'JPEG', 0, 0, 210, 297); });
   return pdf;
 }
 
@@ -89,11 +100,14 @@ export function openConsent({ patient, procedures, onSigned }) {
         const body = template + (custom ? '\n' + custom : '');
         const when = new Date();
         const logo = state.settings?.clinicLogo ? await new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = state.settings.clinicLogo; }) : null;
-        const canvas = renderConsentCanvas({ patient, procedures, body, signature: cv, when, logo });
-        const pdf = await toPdf(canvas);
+        const pages = renderConsentPages({ patient, procedures, body, signature: cv, when, logo });
+        const pdf = await toPdf(pages);
         const pdfData = pdf.output('datauristring');
-        const sm = document.createElement('canvas'); sm.width = 420; sm.height = 594; sm.getContext('2d').drawImage(canvas, 0, 0, 420, 594);
+        const sm = document.createElement('canvas'); sm.width = 420; sm.height = 594 * pages.length;
+        pages.forEach((c, i) => sm.getContext('2d').drawImage(c, 0, 594 * i, 420, 594));
         const preview = sm.toDataURL('image/jpeg', 0.6);
+        // حد المستند الواحد في Firestore ميغابايت
+        if (pdfData.length + preview.length > 1e6) throw new Error('الإقرار طويل جداً. اختصر النص الإضافي.');
         const ref = await addDoc(collection(db, 'consents'), {
           patientId: patient.id, procedureIds: procedures.map((p) => p.id), text: body,
           teeth: procedures.flatMap((p) => p.teeth || []), pdf: pdfData, preview, locked: true,

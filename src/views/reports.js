@@ -2,7 +2,7 @@ import { esc, fmtMoney, errText } from '../format.js';
 import { ic } from '../icons.js';
 import { go } from '../nav.js';
 import { isDoctor } from '../session.js';
-import { todayKey, keyToDisplay, getPatients } from '../data.js';
+import { todayKey, dateKey, keyToDisplay, getPatients } from '../data.js';
 import {
   rangeFor, shiftAnchor, getPaymentsRange, getExpensesRange, getLabRange, getAppointmentsRange, getQueueRange, getProceduresRange,
 } from '../accounts.js';
@@ -53,6 +53,9 @@ export function renderReports(root) {
 
     const byId = Object.fromEntries(getPatients().map((p) => [p.id, p]));
     const seen = [...new Set(queue.filter((q) => q.status !== 'removed' && q.status !== 'declined').map((q) => q.patientId))]; // مع المحذوفين
+    // ملف جديد = سُجّل بهذه الفترة، دخل الدور أو لا. وقائمة الدور تحفظ من حُذف ملفه لاحقاً
+    const fresh = new Set(queue.filter((q) => q.kind === 'new').map((q) => q.patientId));
+    getPatients().forEach((p) => { const k = p.createdAt?.toDate && dateKey(p.createdAt.toDate()); if (k >= from && k <= to) fresh.add(p.id); });
     const visited = seen.map((id) => byId[id]).filter(Boolean);
     const year = new Date().getFullYear();
     const ageGroup = (p) => { if (!p.birthYear) return null; const a = year - p.birthYear; return a < 13 ? 'أطفال (<13)' : a < 19 ? 'مراهقون (13-18)' : a < 36 ? 'شباب (19-35)' : a < 56 ? 'كبار (36-55)' : 'فوق 55'; };
@@ -73,8 +76,8 @@ export function renderReports(root) {
       <div class="card"><h2>المواعيد والمراجعون</h2>
         <div class="row"><div class="t">مواعيد محجوزة</div><b>${appts.filter((a) => a.status !== 'cancelled').length}</b></div>
         <div class="row"><div class="t">مواعيد ملغاة</div><b>${appts.filter((a) => a.status === 'cancelled').length}</b></div>
-        <div class="row"><div class="t">مراجعون (مرضى مختلفون)</div><b>${seen.length}</b></div>
-        <div class="row"><div class="t">مرضى جدد</div><b>${queue.filter((q) => q.kind === 'new').length}</b></div></div>
+        <div class="row"><div class="t">مراجعون حضروا (مرضى مختلفون)<small>بلا من أُزيل من الدور أو اعتُذر له</small></div><b>${seen.length}</b></div>
+        <div class="row"><div class="t">ملفات جديدة سُجّلت<small>حتى لو لم يدخل صاحبها للطبيب</small></div><b>${fresh.size}</b></div></div>
       <div class="card"><h2>أكثر المناطق زيارة</h2>${bars(top(visited.map((p) => p.area)))}</div>
       <div class="card"><h2>ذكور / إناث</h2>${bars(top(visited.map((p) => p.gender)))}</div>
       <div class="card"><h2>الفئة العمرية</h2>${bars(top(visited.map(ageGroup)))}</div>

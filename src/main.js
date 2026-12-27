@@ -2,7 +2,7 @@ import './style.css';
 import { configured } from './firebase.js';
 import { state, subscribe, startSession, can, isDoctor } from './session.js';
 import { resetData, todayKey, getPatients } from './data.js';
-import { currentPath, startNav } from './nav.js';
+import { currentPath, startNav, watchLeave } from './nav.js';
 import { mountShell } from './shell.js';
 import { renderLogin, renderSetup, renderClosed, renderNoConfig, renderLoading } from './views/auth.js';
 import { renderHome } from './views/home.js';
@@ -24,7 +24,7 @@ import { renderReports } from './views/reports.js';
 import { runRecurring } from './accounts.js';
 import { backfillWorkLog } from './worklog.js';
 import { purgeExpired } from './trash.js';
-import { closeAll, toastErr, guard } from './ui.js';
+import { closeAll, toastErr, guard, fieldErr } from './ui.js';
 import { errText } from './format.js';
 
 const root = document.getElementById('app');
@@ -34,7 +34,6 @@ let cleanup = null;
 const ROUTES = {
   '': renderHome,
   control: renderControl,
-  'new-patient': renderNewPatient,
   queue: renderQueue,
   appointments: renderAppointments,
   inquiry: renderInquiry,
@@ -47,6 +46,7 @@ const ROUTES = {
 
 function route(view) {
   const [name, arg] = currentPath().split('/');
+  if (name === 'new-patient') return renderNewPatient(view, arg);
   if (name === 'patient' && arg) return renderPatientFile(view, arg);
   if (name === 'work' && arg) return renderWork(view, arg);
   if (name === 'medical' && arg) return renderMedical(view, arg);
@@ -65,7 +65,7 @@ function render() {
   }
   cleanup?.(); cleanup = null;
   if (!configured) return renderNoConfig(root);
-  if (state.status !== 'ready') { resetData(); closeAll(); lastSig = ''; }
+  if (state.status !== 'ready') { resetData(); closeAll(); watchLeave(); netBar(''); lastSig = ''; }
   switch (state.status) {
     case 'loading': return renderLoading(root);
     case 'signedOut': return renderLogin(root);
@@ -101,6 +101,33 @@ document.addEventListener('click', (e) => {
   if (b) guard(b, () => contactPatient(b.dataset.chat || b.dataset.call, !!b.dataset.call, b.dataset.from));
 });
 
+// عجلة الماوس فوق حقل رقم تغيّر المبلغ بلا قصد: نترك الحقل فتتحرك الصفحة فقط
+document.addEventListener('wheel', (e) => { if (e.target.type === 'number' && e.target === document.activeElement) e.target.blur(); }, { passive: true });
+
+// رسائل المتصفح الافتراضية بلغة الجهاز: نعرضها بالعربية بجانب أول حقل خاطئ
+document.addEventListener('invalid', (e) => {
+  e.preventDefault();
+  const i = e.target, v = i.validity;
+  if (i.form?.querySelector(':invalid') !== i) return;
+  fieldErr(i, v.valueMissing ? 'هذا الحقل مطلوب.' : v.typeMismatch ? 'صيغة الإيميل غير صحيحة.' : v.tooShort ? `أقل عدد هو ${i.minLength} أحرف.`
+    : v.rangeUnderflow || v.rangeOverflow ? `اكتب رقماً من ${i.min} إلى ${i.max}.` : 'القيمة غير صحيحة.');
+}, true);
+
+// شريط: لا إنترنت، أو قائمة تعذر تحميلها (حتى لا تبدو فارغة)
+function netBar(msg, retry) {
+  document.querySelector('.netbar')?.remove();
+  if (!msg) return;
+  const b = document.createElement('div');
+  b.className = 'netbar'; b.setAttribute('role', 'alert'); b.innerHTML = '<span></span>';
+  b.firstChild.textContent = msg;
+  if (retry) { const r = document.createElement('button'); r.className = 'btn'; r.textContent = 'إعادة المحاولة'; r.onclick = () => location.reload(); b.append(r); }
+  document.body.prepend(b);
+}
+let failed = false;
+const offline = () => netBar(failed ? 'تعذر تحميل بعض البيانات، والمعروض ناقص.' : navigator.onLine === false ? 'لا يوجد إنترنت. المعروض قد يكون قديماً أو ناقصاً.' : '', failed);
+window.addEventListener('loadfail', () => { failed = true; offline(); });
+window.addEventListener('online', offline); window.addEventListener('offline', offline);
+
 // التطبيق مفتوح من أمس: شاشات «اليوم» تنتقل لليوم الجديد وحدها
 let shownDay = todayKey();
 const newDay = () => {
@@ -118,4 +145,6 @@ if (configured) {
   startSession();
 }
 startNav(render);
+window.addEventListener('pathset', () => { lastSig = currentPath() + '|' + state.profile?.role; }); // وإلا أُعيد رسم الشاشة عند أول تغيّر بالإعدادات
 render();
+offline();

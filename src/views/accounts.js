@@ -1,6 +1,6 @@
 import { esc, fmtMoney, errText } from '../format.js';
 import { ic } from '../icons.js';
-import { go, currentPath } from '../nav.js';
+import { go, currentPath, setPath } from '../nav.js';
 import { isDoctor } from '../session.js';
 import { todayKey, keyToDisplay } from '../data.js';
 import { CATEGORIES, rangeFor, shiftAnchor, getPaymentsRange, getExpensesRange, getLabRange, addExpense, deleteExpense } from '../accounts.js';
@@ -12,14 +12,14 @@ import { renderDebts } from './debts.js';
 
 export function renderAccounts(root) {
   if (!isDoctor()) { go(''); return; }
-  let tab = currentPath().endsWith('/debts') ? 'debts' : 'income', anchor = todayKey(), turn = 0;
+  let tab = ['expenses', 'debts'].find((t) => currentPath().endsWith('/' + t)) || 'income', anchor = todayKey(), turn = 0;
   root.innerHTML = backBar('الحسابات') + `<div class="page">
     <div class="seg" style="margin-bottom:12px">
       ${[['income', 'الواردات'], ['expenses', 'المصاريف'], ['debts', 'الديون']].map(([v, t]) => `<label><input type="radio" name="t" value="${v}" ${v === tab ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
     <div class="card daynav"><button class="iconbtn" id="pv" aria-label="السابق">${ic('chevR', 20)}</button><div class="t"><b id="mlbl"></b></div><button class="iconbtn" id="nx" aria-label="التالي">${ic('chevL', 20)}</button></div>
     <div id="body"></div></div>`;
   root.querySelector('#back').onclick = () => (go(''));
-  root.querySelectorAll('input[name=t]').forEach((r) => (r.onchange = () => { tab = r.value; load(); }));
+  root.querySelectorAll('input[name=t]').forEach((r) => (r.onchange = () => { tab = r.value; setPath('accounts/' + tab); load(); }));
   root.querySelector('#nx').onclick = () => { anchor = shiftAnchor('monthly', anchor, 1); load(); };
   root.querySelector('#pv').onclick = () => { anchor = shiftAnchor('monthly', anchor, -1); load(); };
 

@@ -70,10 +70,11 @@ export function renderHome(root) {
   root.querySelectorAll('.tile').forEach((b) => (b.onclick = () => go(b.dataset.id)));
 
   const set = (id, v) => { const el = root.querySelector(id); if (el) el.textContent = v; };
-  const offAppt = watchAppointments(todayKey(), (l) => set('#s-appt', l.filter((a) => a.status !== 'cancelled').length));
+  const offAppt = watchAppointments(todayKey(), (l, bad) => set('#s-appt', bad ? '–' : l.filter((a) => a.status !== 'cancelled').length));
   let seen = new Set(), rems = [], reqs = [], turn = 0;
   const offR = doctor ? watchDoctorReminders((l) => { rems = l; notes(); }) : () => {};
-  const offQ = watchQueue((q) => {
+  const offQ = watchQueue((q, bad) => {
+    if (bad) { set('#s-wait', '–'); set('#s-third', '–'); return; }
     set('#s-wait', q.filter((x) => x.status === 'waiting').length);
     reqs = q.filter((x) => x.status === 'blocked');
     set('#s-third', doctor ? reqs.length : q.filter((x) => x.status === 'in').length);
@@ -92,12 +93,12 @@ export function renderHome(root) {
     if (my !== turn || !root.querySelector('#notes')) return;
     const list = rems;
     box.className = '';
-    box.innerHTML = reqs.map((r, i) => `<div class="row">
+    box.innerHTML = reqs.map((r, i) => `<div class="row" role="group" aria-label="${esc(r.patientName)}">
       ${avatar({ name: r.patientName }, 42)}
       <div class="t">الاستقبال يطلب الإذن بإضافة <b>${esc(r.patientName)}</b> للجدول
         <small>${fin[i] ? 'عليه ' + fmtMoney(fin[i].balance) : 'تعذر تحميل مبلغ دينه'} · <a href="#" data-go="patient/${r.patientId}">فتح الملف ومراجعة الدفعات</a></small></div>
       <div class="acts"><button class="btn green" data-a="ok" data-id="${r.id}">موافق</button>
-      <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('') + list.map((a, i) => `<div class="row">
+      <button class="btn red" data-a="no" data-id="${r.id}">اعتذار</button></div></div>`).join('') + list.map((a, i) => `<div class="row" role="group" aria-label="${esc(a.patientName)}">
       ${avatar({ name: a.patientName }, 42)}
       <div class="t">ذكّر <b>${esc(a.patientName)}</b> بموعده
         <small>${keyToDisplay(a.date)} الساعة ${esc(fmt12(a.time))} · ${phones[i] ? `<bdi dir="ltr">${esc(phones[i])}</bdi>` : 'لا يوجد رقم مسجّل'}</small></div>

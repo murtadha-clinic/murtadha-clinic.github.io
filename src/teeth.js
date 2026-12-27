@@ -50,7 +50,7 @@ for (const arch of ['upper', 'lower']) for (const side of ['right', 'left']) {
   for (let n = 1; n <= 5; n++) ALL.push({ arch, side, n, primary: true });
 }
 
-let zoomed = false; // يبقى التكبير مع إعادة رسم الصفحة
+let zoomed = globalThis.matchMedia?.('(max-width: 700px)').matches ?? false; // الموبايل يبدأ مكبّراً: السن أصغر من رأس الإصبع. يبقى التكبير مع إعادة رسم الصفحة
 
 /**
  * مخطط الأسنان القابل للضغط. يرجع { get(), clear() }.
@@ -60,7 +60,7 @@ export function toothChart(container, { selected = [], marks = {}, onChange, rea
   const sel = new Set(selected);
   const hits = ALL.map((t) => {
     const k = toothKey(t), b = box(t);
-    return `<button type="button" class="hit ${t.primary ? 'pri' : ''} ${sel.has(k) ? 'on' : ''} ${marks[k] || ''}" data-k="${k}" aria-label="${esc(toothLabel(t))}" title="${esc(toothLabel(t))}"
+    return `<button type="button" class="hit ${t.primary ? 'pri' : ''} ${sel.has(k) ? 'on' : ''} ${marks[k] || ''}" data-k="${k}" aria-pressed="${sel.has(k)}" aria-label="${esc(toothLabel(t))}" title="${esc(toothLabel(t))}"
       style="left:${b.left}%;top:${b.top}%;width:${b.width}%;height:${b.height}%"></button>`;
   }).join('');
   container.innerHTML = `<button type="button" class="btn ghost zoomb"></button><div class="chart"><div class="in">
@@ -68,7 +68,7 @@ export function toothChart(container, { selected = [], marks = {}, onChange, rea
         ${hits}</div></div></div>
     ${readonly ? '' : `<div class="legend"><span><i style="background:#f3cf70"></i>مخطط</span><span><i style="background:#6fb2d6"></i>قيد العمل</span><span><i style="background:#55b184"></i>منتهي</span><span><i class="metal"></i>حشوة معدنية</span><span><i class="light"></i>حشوة ضوئية</span>
       <span class="palnote">الحلقة الخارجية: الدائمة <bdi>1–8</bdi> · الداخلية: اللبنية <bdi>A–E</bdi> (ترقيم <bdi>Palmer</bdi>)</span></div>
-      <div class="muted" id="chosen" style="margin-top:6px"></div>`}`;
+      <div class="chosen" id="chosen" role="status"></div>`}`;
   const zb = container.querySelector('.zoomb'), ch = container.querySelector('.chart');
   const zoom = () => {
     ch.classList.toggle('big', zoomed);
@@ -88,12 +88,12 @@ export function toothChart(container, { selected = [], marks = {}, onChange, rea
     container.querySelectorAll('.hit').forEach((b) => (b.onclick = () => {
       const k = b.dataset.k, on = !sel.has(k);
       on ? sel.add(k) : sel.delete(k);
-      b.classList.toggle('on', on);
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
       onChange?.([...sel].map(parseKey)); say();
     }));
   }
   return {
     get: () => [...sel].map(parseKey),
-    clear: () => { sel.clear(); container.querySelectorAll('.hit.on').forEach((b) => b.classList.remove('on')); say(); },
+    clear: () => { sel.clear(); container.querySelectorAll('.hit.on').forEach((b) => { b.classList.remove('on'); b.setAttribute('aria-pressed', false); }); say(); },
   };
 }

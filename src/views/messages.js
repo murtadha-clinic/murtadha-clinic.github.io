@@ -2,7 +2,7 @@ import { esc, fmt12 } from '../format.js';
 import { go } from '../nav.js';
 import { state, isDoctor, can } from '../session.js';
 import { todayKey, addDays, keyToDisplay, watchAppointments, setAppointment, getPrivatePhone, nextAppointment, watchPatients, getPatients } from '../data.js';
-import { openChat, modal, guard, toast, toastErr } from '../ui.js';
+import { openChat, modal, guard, toast, toastErr, confirmDlg } from '../ui.js';
 import { ic } from '../icons.js';
 import { backBar, knownRows, callBtn, telHref, clinicLine } from './common.js';
 
@@ -17,7 +17,8 @@ const told = (id) => setAppointment(id, { reminderSentAt: new Date().toISOString
 
 export async function sendReminder(a, phone) {
   const text = waSettings().template.replace('{doctor}', state.settings?.doctorName || '').replace('{date}', keyToDisplay(a.date)).replace('{time}', fmt12(a.time));
-  if (await openChat(phone, text)) await told(a.id);
+  // واتساب لا يخبرنا هل أُرسلت الرسالة، فنسأل
+  if (await openChat(phone, text) && await confirmDlg(`هل أرسلت التذكير إلى ${a.patientName}؟`)) await told(a.id);
 }
 
 // ضغطة «واتساب» (أو «اتصال» لرقم خاص) على مريض
@@ -71,15 +72,16 @@ export function renderMessages(root) {
   const load = () => {
     off?.();
     const date = addDays(todayKey(), Number(root.querySelector('#when').value));
-    off = watchAppointments(date, async (list) => {
+    off = watchAppointments(date, async (list, failed) => {
       const rows = list.filter((a) => a.status === 'booked' && (a.phone || a.patientId));
       // المريض بلا رقم ظاهر: الطبيب يرى رقمه الخاص، والاستقبال يرى الاسم فقط ويبلّغ الطبيب
       const phones = {};
       await Promise.all(rows.map(async (a) => { phones[a.id] = a.phone || (isDoctor() ? await getPrivatePhone(a.patientId).catch(() => '') : ''); }));
       const when = root.querySelector('#when'); // null = انتقل لشاشة أخرى أثناء التحميل
+      if (failed) { root.querySelector('#list').textContent = 'تعذر تحميل المواعيد. تأكد من الإنترنت.'; return; }
       if (!when || date !== addDays(todayKey(), Number(when.value))) return;
       root.querySelector('#list').innerHTML = rows.length ? rows.map((a) => `
-        <div class="row"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}${phones[a.id] ? `<small dir="ltr">${esc(phones[a.id])}</small>` : noPhone(a)}</div>
+        <div class="row" role="group" aria-label="تذكير ${esc(a.patientName)}"><b class="tm">${esc(fmt12(a.time))}</b><div class="t">${esc(a.patientName)}${phones[a.id] ? `<small dir="ltr">${esc(phones[a.id])}</small>` : noPhone(a)}</div>
           ${a.reminderSentAt ? `<span class="badge ok">${ic('check', 14)} تم التذكير</span>` : ''}
           ${phones[a.id] && !isDoctor() ? `<div class="acts">${callBtn(phones[a.id])}${can('whatsapp') ? `<button class="btn green" data-id="${a.id}" ${wa.enabled ? '' : 'disabled'}>واتساب</button>` : ''}${a.reminderSentAt ? '' : `<button class="btn ghost" data-told="${a.id}">ذكّرته</button>`}</div>`
             : phones[a.id] ? `<button class="btn green" data-id="${a.id}" ${wa.enabled ? '' : 'disabled'}>واتساب</button>`

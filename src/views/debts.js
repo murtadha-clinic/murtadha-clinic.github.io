@@ -28,7 +28,7 @@ export async function renderDebts(box, live) {
     box.innerHTML = `<div class="card"><div class="row"><div class="t"><b>مجموع الديون الكلي</b><small>عدد المدينين: ${rows.length}</small></div>
         <b style="color:var(--bad);font-size:22px">${fmtMoney(rows.reduce((s, r) => s + r.amount, 0))}</b></div></div>
       <div class="seg" style="margin-bottom:12px">${[['amount', 'الأكبر مبلغاً'], ['since', 'الأقدم']].map(([v, t]) => `<label><input type="radio" name="ds" value="${v}" ${v === sort ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
-      <div class="card">${rows.map((r, i) => `<div class="row debt">
+      <div class="card">${rows.map((r, i) => `<div class="row debt" role="group" aria-label="${esc(r.p.name)}">
         <div class="t"><a href="#" class="owes" data-go="patient/${r.p.id}/debts">${esc(r.p.name)}</a>
           <small>${r.call ? `<bdi dir="ltr">${esc(r.call)}</bdi>` : 'بلا رقم'} · ${r.paid ? 'آخر دفعة ' + keyToDisplay(r.paid) : 'لم يدفع، منذ ' + keyToDisplay(r.since)}</small>
           ${r.log ? `<small>آخر اتصال ${keyToDisplay(r.log.date)}${r.log.note ? ': ' + esc(r.log.note) : ''}</small>` : ''}

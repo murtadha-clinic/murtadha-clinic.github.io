@@ -1,5 +1,5 @@
 import { esc, errText } from '../format.js';
-import { DEMO } from '../env.js';
+import { DEMO, DEMO_KEY } from '../env.js';
 import { ic } from '../icons.js';
 import { state, login, firstSetup, completeSetupForCurrentUser, logout, resetPassword } from '../session.js';
 import { auth } from '../firebase.js';
@@ -92,5 +92,5 @@ function renderDemoLogin(root) {
     <p class="muted" style="text-align:center;margin:14px 0 0">البيانات محفوظة على جهازك فقط. <a href="#" id="reset">إعادة تعيين</a></p></div></div>`;
   root.querySelector('#d').onclick = () => login('doctor@demo.com', 'demo');
   root.querySelector('#r').onclick = () => login('reception@demo.com', 'demo');
-  root.querySelector('#reset').onclick = (e) => { e.preventDefault(); try { localStorage.removeItem('dental-demo-v1'); } catch {} location.reload(); };
+  root.querySelector('#reset').onclick = (e) => { e.preventDefault(); try { localStorage.removeItem(DEMO_KEY); } catch {} location.reload(); };
 }

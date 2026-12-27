@@ -1,8 +1,8 @@
 import { esc, fmt12 } from '../format.js';
 import { can } from '../session.js';
-import { addDays, createAppointment, getPatients, nextAppointment, todayKey } from '../data.js';
+import { createAppointment, getPatients, upcoming, todayKey, okPhone, BAD_PHONE } from '../data.js';
 import { needsNext, renamed } from '../ptypes.js';
-import { modal, patientPicker, toast, time12, guard, confirmDlg } from '../ui.js';
+import { modal, patientPicker, toast, time12, guard, confirmDlg, fieldErr } from '../ui.js';
 import { apptCalendar, activeOnly, dayTitle } from './calendar.js';
 
 let lastTime = '10:00';
@@ -15,6 +15,14 @@ export function suggestTime(times, def) {
   return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
 }
 
+// قبل كل حجز: هل الوقت محجوز، أو للمريض موعد آخر بنفس اليوم؟ true = احجز
+export async function okTime(list, time, pid) {
+  const own = pid && list?.find((a) => a.patientId === pid && a.status !== 'cancelled');
+  if (own && !await confirmDlg(`${own.patientName} عنده موعد بنفس اليوم الساعة ${fmt12(own.time)}. حجز موعد ثانٍ؟`)) return false;
+  const clash = list?.find((a) => a !== own && a.time === time && a.status === 'booked');
+  return !clash || confirmDlg(`يوجد موعد آخر الساعة ${fmt12(time)} (${clash.patientName}). حجز على أي حال؟`);
+}
+
 // حجز موعد من التقويم. patient: موعد الجلسة القادمة لمريض محدد، وبدونه يُختار المريض من النافذة
 export function openBooking({ patient = null, note = '', day = null, onDone }) {
   if (!can('createAppointment')) return;
@@ -22,7 +30,7 @@ export function openBooking({ patient = null, note = '', day = null, onDone }) {
   modal(`<h2>${patient ? 'موعد الجلسة القادمة — ' + esc(patient.name) : 'حجز موعد'}</h2>
     <div id="have"></div>
     ${patient ? '' : `<div id="pk"></div><div id="sel" class="muted"></div>
-    <div class="grid2" style="margin-top:12px"><label class="f">الاسم (إذا غير مسجّل)<input id="nm"></label>
+    <div class="grid2" id="man" style="margin-top:12px"><label class="f">الاسم (إذا غير مسجّل)<input id="nm"></label>
       <label class="f">الهاتف<input id="ph" dir="ltr" inputmode="tel"></label></div>`}
     <div class="card" id="cal"></div>
     <div class="f">الساعة<input id="tm" type="hidden" value="${lastTime}"></div>
@@ -41,31 +49,35 @@ export function openBooking({ patient = null, note = '', day = null, onDone }) {
       if (d && l && !touched && suggested !== d) { suggested = d; $('#tm').value = suggestTime(activeOnly(l).map((a) => a.time), lastTime); clock(); }
     } });
     // موعد قادم موجود: تنبيه حتى لا يُحجز له مرتين
-    const have = (p) => nextAppointment(p.id, addDays(todayKey(), 1)).then((a) => {
-      if (picked === p) $('#have').innerHTML = a ? `<div class="banner">عنده موعد محجوز: ${dayTitle(a.date)} الساعة ${esc(fmt12(a.time))}</div>` : '';
+    const have = (p) => upcoming(p.id, todayKey()).then((l) => {
+      if (picked === p) $('#have').innerHTML = l.length ? `<div class="banner"><span>عنده موعد محجوز:${l.slice(0, 3).map((a) => `<br>${a.date === todayKey() ? 'اليوم' : dayTitle(a.date)} الساعة ${esc(fmt12(a.time))}`).join('')}</span></div>` : '';
     }, () => {});
     if (patient) have(patient);
     else {
       un = patientPicker($('#pk'), (p) => {
-        picked = p; have(p);
-        $('#sel').textContent = `تم اختيار ${p.name} — ملف ${p.fileNo}`;
-        $('#nm').value = p.name; $('#ph').value = p.whatsapp || p.phone || '';
-        $('#pk .results').innerHTML = '';
+        // الاسم والرقم من ملفه حصراً: كتابتهما باليد كانت تربط الموعد بملف شخص آخر
+        picked = p; have(p); $('#man').hidden = $('#pk').hidden = true;
+        $('#sel').innerHTML = `<div class="row"><div class="t"><b>${esc(p.name)}</b><small>ملف ${p.fileNo} · <bdi dir="ltr">${esc(p.whatsapp || p.phone || '—')}</bdi></small></div><button type="button" class="btn ghost" id="other">تغيير المريض</button></div>`;
+        $('#other').onclick = () => {
+          picked = null; $('#sel').innerHTML = $('#have').innerHTML = $('#pk .results').innerHTML = $('#pk input').value = '';
+          $('#man').hidden = $('#pk').hidden = false; $('#pk input').focus();
+        };
       });
       $('#ty').onchange = (e) => ($('#rc').hidden = e.target.value !== 'scheduled');
     }
     $('#no')?.addEventListener('click', close);
     $('#ok').onclick = (e) => guard(e.currentTarget, async () => {
       const err = (t) => ($('#err').textContent = t);
-      const name = patient ? patient.name : $('#nm').value.trim(), time = $('#tm').value, type = $('#ty')?.value || 'confirmed';
+      const name = picked ? picked.name : $('#nm').value.trim(), phone = picked ? picked.whatsapp || picked.phone || '' : $('#ph').value.trim(), time = $('#tm').value, type = $('#ty')?.value || 'confirmed';
       err('');
-      if (!name) return err('اكتب اسم المريض أو اختره من البحث.');
+      if (!name) return fieldErr($('#nm'), 'اكتب اسم المريض أو اختره من البحث.');
+      if (!picked && !okPhone(phone)) return fieldErr($('#ph'), BAD_PHONE);
       if (!date) return err('اختر يوم الموعد من التقويم.');
       if (list === undefined) return err('انتظر حتى تُحمَّل مواعيد اليوم.');
-      const at = date, clash = list?.find((a) => a.time === time && a.status === 'booked');
-      if (clash && !await confirmDlg(`يوجد موعد آخر الساعة ${fmt12(time)} (${clash.patientName}). حجز على أي حال؟`)) return;
+      const at = date;
+      if (!await okTime(list, time, picked?.id)) return;
       await createAppointment({
-        patientId: picked?.id ?? null, patientName: name, phone: patient ? patient.whatsapp || patient.phone || '' : $('#ph').value.trim(),
+        patientId: picked?.id ?? null, patientName: name, phone,
         date: at, time, type, recurrence: type === 'scheduled' ? $('#rec').value || null : null, note: $('#nt').value.trim(),
       });
       lastTime = time;

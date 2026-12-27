@@ -85,7 +85,7 @@ export function renderControl(root) {
       <div class="card"><h2>النسخ الاحتياطي</h2>
         <div class="muted">آخر نسخة: <span id="bk-last"></span></div>
         <label class="f">تذكير كل كم يوم<input id="bk-days" type="number" min="1" max="90" value="${state.settings?.backupEveryDays || 7}"></label>
-        <div class="btnrow"><button class="btn" id="bk-export">تنزيل نسخة</button><label class="btn ghost" style="text-align:center">استرجاع من ملف<input type="file" accept=".json" id="bk-import" hidden></label></div>
+        <div class="btnrow"><button class="btn" id="bk-export">تنزيل نسخة</button><label class="btn ghost" style="text-align:center">استرجاع من ملف<input type="file" accept=".json" id="bk-import" class="vh"></label></div>
         <div class="muted" id="bk-msg"></div></div>
       <div class="card"><h2>حذف سجل مريض</h2>
         <div class="muted" style="margin-bottom:10px">ابحث عن المريض واضغط على اسمه. يبقى ${TRASH_DAYS} يوم بالمحذوفين، وبعدها يُمسح نهائياً عند فتحك للتطبيق.</div>
@@ -134,7 +134,7 @@ export function renderControl(root) {
     const has = state.settings?.clinicLogo;
     root.querySelector('#logobox').innerHTML = `<div id="logoprev">${logoMark(72, state.settings)}</div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <label class="btn ghost" style="cursor:pointer">${ic('image', 18)} ${has ? 'تغيير الشعار' : 'إضافة شعار'}<input type="file" accept="image/*" id="logo-in" hidden></label>
+        <label class="btn ghost" style="cursor:pointer">${ic('image', 18)} ${has ? 'تغيير الشعار' : 'إضافة شعار'}<input type="file" accept="image/*" id="logo-in" class="vh"></label>
         ${has ? '<button class="btn ghost" id="logo-rm" style="color:var(--bad)">إزالة الشعار</button>' : ''}</div>`;
     root.querySelector('#logo-in').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;

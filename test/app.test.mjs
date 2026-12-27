@@ -106,7 +106,7 @@ assert.equal((await get('patients', '101')).name, 'جعغر صادق مهدي');
 // الموعد الدوري: «وصل» يحجز القادم
 (await load('session.js')).state.profile = { role: 'doctor' };
 await setDoc(doc(db, 'appointments', 'rec1'), { patientId: '101', patientName: 'س', date: '2026-01-31', time: '10:00', type: 'scheduled', recurrence: '1', status: 'booked' });
-assert.equal(await D.arriveAppointment({ id: 'rec1', ...(await get('appointments', 'rec1')) }), '2026-02-28');
+assert.equal((await D.arriveAppointment({ id: 'rec1', ...(await get('appointments', 'rec1')) })).date, '2026-02-28');
 assert.equal((await get('appointments', 'rec1')).status, 'arrived');
 const [nx] = await D.getAppointments('2026-02-28');
 assert.equal(nx.status, 'booked'); assert.equal(nx.recurrence, '1'); assert.equal(nx.time, '10:00');
@@ -137,7 +137,7 @@ await ap('m1', '2031-01-31', 'booked'); await ap('m2', '2031-02-01', 'booked'); 
 assert.deepEqual(await month('2031-02'), ['m3', 'm2']);
 assert.deepEqual(['2026-12-30', '2026-12-31', '2027-01-01'].map(D.isOff), [false, true, false]);
 await setDoc(doc(db, 'appointments', 'rec2'), { patientId: '101', patientName: 'س', date: '2026-11-30', time: '10:00', type: 'scheduled', recurrence: '1', status: 'booked' });
-assert.equal(await D.arriveAppointment({ id: 'rec2', ...(await get('appointments', 'rec2')), date: '2026-10-31', recurrence: '2' }), '2026-12-30');
+assert.equal((await D.arriveAppointment({ id: 'rec2', ...(await get('appointments', 'rec2')), date: '2026-10-31', recurrence: '2' })).date, '2026-12-30');
 
 const P = await load('ptypes.js'), B = await load('views/booking.js');
 assert.deepEqual(['RCT', 'حشوة جذر RCT', '1RCT', 'قلع'].map(P.renamed), ['1RCT', '1RCT', '1RCT', 'قلع']);
@@ -167,6 +167,47 @@ assert.ok(!/مصطفى عدنان|07723456789/.test(_dump())); assert.deepEqual(
 assert.deepEqual([(await all('media')).length, (await all('visits')).length, await get('patients', '3', 'private', 'contact'), await get('patients', '3', 'finance', 'balance')], [0, 0, undefined, undefined]);
 assert.deepEqual((await all('appointments')).filter((a) => a.date >= D.todayKey()), []); assert.ok((await all('procedures')).length);
 await assert.rejects(X.restorePatient('3'));
+
+// كشفية اليوم لا تتكرر، والكشفية المسجّلة ديناً تُسدَّد على أجزاء ويبقى الباقي ظاهراً
+await assert.rejects(F.receivePayment({ patientId: '103', total: 5000, consult: 5000 }), /مسددة/);
+assert.equal((await pays('103')).filter((p) => p.kind === 'consult').length, 1); assert.equal((await F.consultDue('103')).paid, true);
+await add('105', 'كشفية جزئية'); const V5 = () => get('visits', F.visitId('105')).then((v) => [v.consultPaid, v.consultAmount, v.consultDebt]), part = (n) => F.receivePayment({ patientId: '105', total: n, consult: n });
+assert.equal(await F.unpaidConsult('105'), 5000); await F.chargeUnpaidConsult('105'); assert.equal(await F.unpaidConsult('105'), 0);
+await part(2000); assert.deepEqual(await V5(), [false, 2000, 3000]); assert.equal(await bal('105'), 3000); assert.equal(F.consultAsk(await F.consultDue('105')), 3000);
+await part(3000); assert.deepEqual(await V5(), [true, 5000, 0]); assert.equal(await bal('105'), 0); await assert.rejects(part(1000));
+await F.reversePayment((await pays('105')).find((p) => p.amount === 2000)); assert.deepEqual(await V5(), [false, 3000, 2000]); assert.equal(await bal('105'), 2000);
+await part(2000); assert.deepEqual(await V5(), [true, 5000, 0]);
+// الدين سُدّد من غير الكشفية: لا يبقى باقٍ وهمي
+await add('106', 'سدد عام'); await F.chargeUnpaidConsult('106'); await F.receivePayment({ patientId: '106', total: 4000 }); await F.receivePayment({ patientId: '106', total: 1000, consult: 1000 });
+assert.equal((await get('visits', F.visitId('106'))).consultPaid, true); assert.equal(await bal('106'), 0);
+
+// الرقم الخاص لا يُحفظ بالبيانات العامة
+const priv = await D.createPatient({ name: 'رقمه خاص', phone: '07701234567', whatsapp: '07701234567', phonePrivate: true });
+assert.deepEqual([priv.phone, priv.whatsapp], ['', '']); assert.ok(!JSON.stringify(await get('patients', priv.id)).includes('0770'));
+
+// التحقق من الميلاد والهاتف
+const y0 = new Date().getFullYear();
+assert.deepEqual([`1/1/${y0 + 1}`, `1/1/${y0 - 130}`, '31/2/2000', '25/11/1990', D.keyToDisplay(D.todayKey())].map((x) => !!D.parseBirth(x)), [false, false, false, true, true]);
+assert.deepEqual(['07701234567', '٠٧٧٠١٢٣٤٥٦٧', '7701234567', '+964 770 123 4567', '+90 532 123 4567', '0066212345678', '017123456', ''].map(D.okPhone), Array(8).fill(true));
+assert.deepEqual(['123', '0770123456', '077012345678', 'abc', '+964770', '+12'].map(D.okPhone), Array(6).fill(false));
+
+// كلفة المختبر: تاريخ واحد بكل الشاشات. والمراحل بالتسلسل
+const L = await load('lab.js'), ts = (d) => ({ toDate: () => new Date(d + 'T10:00') });
+assert.deepEqual([{ stages: { sentAt: '2026-12-02' }, createdAt: ts('2026-11-26') }, { stages: {}, createdAt: ts('2026-11-26') }, {}].map(L.labDate), ['2026-12-02', '2026-11-26', D.todayKey()]);
+const lo = { stages: { sentAt: '2026-01-05', receivedAt: '2026-01-10', fittedAt: null } };
+assert.deepEqual([['sentAt', '2026-01-09'], ['receivedAt', '2026-01-05'], ['fittedAt', '2026-01-12']].map(([k, d]) => L.stageError(lo, k, d)), ['', '', '']);
+assert.deepEqual([['sentAt', '2026-01-11'], ['receivedAt', '2026-01-04'], ['fittedAt', '2026-01-09'], ['fittedAt', D.addDays(D.todayKey(), 1)]].map(([k, d]) => !!L.stageError(lo, k, d)), Array(4).fill(true));
+
+// الموعد الدوري لا يقع على وقت محجوز، و«تراجع» عن «وصل» يلغي ما حجزه، والموعد غير المسجّل يرتبط بالملف
+await ap('busy', '2032-02-10', 'booked'); await ap('busy2', '2032-02-10', 'booked', '10:30'); await ap('free', '2032-02-10', 'cancelled', '11:00');
+await setDoc(doc(db, 'appointments', 'rec3'), { patientId: null, patientName: 'غير مسجل', phone: '1', date: '2032-01-10', time: '10:00', type: 'scheduled', recurrence: '1', status: 'booked' });
+const r3 = await D.arriveAppointment({ id: 'rec3', ...(await get('appointments', 'rec3')), patientId: '105', patientName: 'كشفية جزئية', phone: '' });
+assert.deepEqual([r3.date, r3.time, r3.moved], ['2032-02-10', '11:00', true]);
+const g3 = await get('appointments', 'rec3'); assert.deepEqual([g3.status, g3.patientId, g3.patientName, g3.phone], ['arrived', '105', 'كشفية جزئية', '']);
+await D.undoArrival({ id: 'rec3', ...g3 }); assert.equal((await get('appointments', 'rec3')).status, 'booked'); assert.equal((await get('appointments', g3.nextId)).status, 'cancelled');
+// مواعيد المريض القادمة ومنها اليوم
+await setDoc(doc(db, 'appointments', 'td'), { patientId: '106', date: D.todayKey(), time: '00:00', status: 'booked' });
+assert.deepEqual((await D.upcoming('106', D.todayKey())).map((a) => a.id), ['td']);
 
 console.log('كل الفحوص نجحت');
 process.exit(0);

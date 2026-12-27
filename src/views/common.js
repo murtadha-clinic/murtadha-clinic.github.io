@@ -11,7 +11,7 @@ export const callBtn = (num) => `<a class="btn" href="${telHref(num)}">${ic('pho
 export function contactBtns(p, from = '') {
   const num = p.phone || p.whatsapp;
   if (!num && !(isDoctor() && p.phonePrivate)) return '';
-  return `<div class="acts">${num ? callBtn(num) : `<button type="button" class="btn" data-call="${p.id}">${ic('phone', 17)} اتصال</button>`}
+  return `<div class="acts" role="group" aria-label="التواصل مع ${esc(p.name)}">${num ? callBtn(num) : `<button type="button" class="btn" data-call="${p.id}">${ic('phone', 17)} اتصال</button>`}
     ${can('whatsapp') ? `<button type="button" class="btn green" data-chat="${p.id}" data-from="${from}">${ic('message', 17)} واتساب</button>` : ''}</div>`;
 }
 
